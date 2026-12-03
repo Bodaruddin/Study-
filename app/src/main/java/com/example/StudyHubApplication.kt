@@ -33,15 +33,15 @@ class StudyHubApplication : Application() {
     val httpClient = OkHttpClient.Builder().addInterceptor(logging).build()
     val moshi = Moshi.Builder().addLast(KotlinJsonAdapterFactory()).build()
 
-    val supabaseApi =
-      if (SupabaseConfig.isConfigured) {
-        Retrofit.Builder()
-          .baseUrl("${SupabaseConfig.url}/")
-          .client(httpClient)
-          .addConverterFactory(MoshiConverterFactory.create(moshi))
-          .build()
-          .create(SupabaseApiService::class.java)
-      } else null
+    val createSupabaseApi: (String) -> SupabaseApiService = { baseUrl ->
+      val cleanBase = baseUrl.trim().trimEnd('/')
+      Retrofit.Builder()
+        .baseUrl("$cleanBase/")
+        .client(httpClient)
+        .addConverterFactory(MoshiConverterFactory.create(moshi))
+        .build()
+        .create(SupabaseApiService::class.java)
+    }
 
     repository =
       StudyHubRepository(
@@ -49,7 +49,7 @@ class StudyHubApplication : Application() {
         dao = db.dao(),
         sessionPrefs = SessionPreferences(applicationContext),
         pdfManager = PdfFileManager(applicationContext),
-        supabaseApi = supabaseApi,
+        createSupabaseApi = createSupabaseApi,
         httpClient = httpClient,
       )
   }

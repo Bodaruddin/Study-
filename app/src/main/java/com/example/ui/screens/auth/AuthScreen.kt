@@ -82,18 +82,28 @@ import com.example.ui.theme.SoftLavender
 import com.example.ui.theme.SoftMint
 import com.example.ui.viewmodel.AuthUiState
 
+import androidx.compose.material3.TextButton
+import com.example.ui.components.ConnectSupabaseDialog
+import com.example.ui.components.ConfirmDeleteDialog
+
 @Composable
 fun AuthScreen(
   authState: AuthUiState.Unauthenticated,
+  hasRuntimeSupabaseOverride: Boolean = false,
+  currentEndpointUrl: String = "",
   onSignIn: (email: String, password: String, role: UserRole) -> Unit,
   onClaimInitialAdmin: (fullName: String, email: String, password: String) -> Unit,
   onClearError: () -> Unit,
+  onConnectSupabase: (url: String, anonKey: String, onResult: (Result<String>) -> Unit) -> Unit,
+  onDisconnectSupabase: () -> Unit,
 ) {
   var selectedRole by rememberSaveable { mutableStateOf(UserRole.STUDENT) }
   var fullName by rememberSaveable { mutableStateOf("") }
   var email by rememberSaveable { mutableStateOf("") }
   var password by rememberSaveable { mutableStateOf("") }
   var passwordVisible by rememberSaveable { mutableStateOf(false) }
+  var showConnectSupabaseDialog by rememberSaveable { mutableStateOf(false) }
+  var showDisconnectDialog by rememberSaveable { mutableStateOf(false) }
 
   val isInitialAdminClaim =
     selectedRole == UserRole.ADMIN && !authState.hasLocalAdmin && !authState.isSupabaseConfigured
@@ -180,29 +190,75 @@ fun AuthScreen(
 
         Spacer(Modifier.height(16.dp))
 
-        // Backend Mode Pill
-        Row(
+        // Backend Mode Card with Quick Connect Supabase Action
+        Column(
           modifier =
             Modifier.fillMaxWidth()
-              .clip(RoundedCornerShape(14.dp))
+              .clip(RoundedCornerShape(16.dp))
               .background(if (authState.isSupabaseConfigured) SoftMint else SoftLavender)
-              .padding(horizontal = 14.dp, vertical = 10.dp),
-          verticalAlignment = Alignment.CenterVertically,
+              .border(
+                width = 1.dp,
+                color = if (authState.isSupabaseConfigured) EmeraldGreen.copy(alpha = 0.25f) else RoyalPurple.copy(alpha = 0.22f),
+                shape = RoundedCornerShape(16.dp),
+              )
+              .padding(horizontal = 14.dp, vertical = 12.dp),
         ) {
-          Icon(
-            imageVector = if (authState.isSupabaseConfigured) Icons.Rounded.CloudDone else Icons.Rounded.Storage,
-            contentDescription = null,
-            tint = if (authState.isSupabaseConfigured) EmeraldGreen else RoyalPurple,
-            modifier = Modifier.size(18.dp),
-          )
-          Spacer(Modifier.width(8.dp))
-          Text(
-            text =
-              if (authState.isSupabaseConfigured) "Connected to Supabase Cloud & Storage"
-              else "Local SQLite Mode • Add SUPABASE_URL & SUPABASE_ANON_KEY in Secrets for Cloud Sync",
-            style = MaterialTheme.typography.bodySmall,
-            color = DarkNavy,
-          )
+          Row(verticalAlignment = Alignment.CenterVertically) {
+            Icon(
+              imageVector = if (authState.isSupabaseConfigured) Icons.Rounded.CloudDone else Icons.Rounded.Storage,
+              contentDescription = null,
+              tint = if (authState.isSupabaseConfigured) EmeraldGreen else RoyalPurple,
+              modifier = Modifier.size(20.dp),
+            )
+            Spacer(Modifier.width(8.dp))
+            Column(modifier = Modifier.weight(1f)) {
+              Text(
+                text =
+                  if (authState.isSupabaseConfigured) "Supabase Cloud Connected"
+                  else "Local SQLite Mode",
+                style = MaterialTheme.typography.labelLarge,
+                fontWeight = FontWeight.Bold,
+                color = DarkNavy,
+              )
+              Text(
+                text =
+                  if (authState.isSupabaseConfigured) currentEndpointUrl.ifBlank { "Cloud & Storage Active" }
+                  else "Connect Supabase URL & Publishable key for cloud sync",
+                style = MaterialTheme.typography.bodySmall,
+                color = SlateText,
+              )
+            }
+          }
+          Spacer(Modifier.height(8.dp))
+          Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.End),
+            verticalAlignment = Alignment.CenterVertically,
+          ) {
+            if (authState.isSupabaseConfigured && hasRuntimeSupabaseOverride) {
+              TextButton(
+                onClick = { showDisconnectDialog = true },
+                modifier = Modifier.testTag("auth_disconnect_supabase_button"),
+              ) {
+                Text("Use Local SQLite", color = DangerRed, fontWeight = FontWeight.SemiBold)
+              }
+            }
+            Box(
+              modifier =
+                Modifier.clip(RoundedCornerShape(50))
+                  .background(if (authState.isSupabaseConfigured) EmeraldGreen else RoyalPurple)
+                  .clickable { showConnectSupabaseDialog = true }
+                  .padding(horizontal = 14.dp, vertical = 8.dp)
+                  .testTag("auth_connect_supabase_button"),
+            ) {
+              Text(
+                text = if (authState.isSupabaseConfigured) "Change Supabase" else "Connect Supabase",
+                style = MaterialTheme.typography.labelMedium,
+                fontWeight = FontWeight.Bold,
+                color = PureWhite,
+              )
+            }
+          }
         }
 
         Spacer(Modifier.height(16.dp))
@@ -359,6 +415,26 @@ fun AuthScreen(
         }
       }
     }
+  }
+
+  if (showConnectSupabaseDialog) {
+    ConnectSupabaseDialog(
+      initialUrl = if (authState.isSupabaseConfigured) currentEndpointUrl else "",
+      onConnect = onConnectSupabase,
+      onDismiss = { showConnectSupabaseDialog = false },
+    )
+  }
+
+  if (showDisconnectDialog) {
+    ConfirmDeleteDialog(
+      title = "Switch to Local SQLite",
+      message = "Disconnect your runtime Supabase project and return to device-local SQLite storage?",
+      onConfirm = {
+        showDisconnectDialog = false
+        onDisconnectSupabase()
+      },
+      onDismiss = { showDisconnectDialog = false },
+    )
   }
 }
 

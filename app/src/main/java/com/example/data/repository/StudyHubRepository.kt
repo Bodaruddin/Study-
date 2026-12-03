@@ -46,6 +46,7 @@ import org.json.JSONObject
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.map
@@ -60,22 +61,48 @@ class StudyHubRepository(
   private val dao: StudyHubDao,
   private val sessionPrefs: SessionPreferences,
   private val pdfManager: PdfFileManager,
-  private val supabaseApi: SupabaseApiService?,
+  private val createSupabaseApi: (String) -> SupabaseApiService,
   private val httpClient: OkHttpClient,
 ) {
   private val _currentSession = MutableStateFlow<AuthSession?>(null)
   val currentSession = _currentSession.asStateFlow()
 
   private val _remoteSnapshot = MutableStateFlow(StudyHubSnapshot())
-  private val _isRemoteMode = SupabaseConfig.isConfigured
-  val isSupabaseConfigured: Boolean get() = _isRemoteMode
+  private val _isRemoteMode = MutableStateFlow(SupabaseConfig.isConfigured)
+  val isSupabaseConfigured: StateFlow<Boolean> = _isRemoteMode.asStateFlow()
+
+  @Volatile
+  private var supabaseApi: SupabaseApiService? =
+    if (SupabaseConfig.isConfigured) createSupabaseApi(SupabaseConfig.url) else null
+
+  private val remoteApi: SupabaseApiService?
+    get() = if (_isRemoteMode.value) supabaseApi else null
+
+  val hasRuntimeOverride: Boolean
+    get() = SupabaseConfig.hasRuntimeOverride
+
+  val currentEndpointLabel: String
+    get() = if (_isRemoteMode.value) SupabaseConfig.url else "Local Room SQLite (studyhub.db)"
 
   private val _localReadNotificationIds = MutableStateFlow<Set<String>>(emptySet())
 
   suspend fun restoreSession(): AuthSession? {
+    val storedCfg = sessionPrefs.loadSupabaseConfig()
+    if (storedCfg != null && SupabaseConfig.isValidPair(storedCfg.url, storedCfg.anonKey)) {
+      SupabaseConfig.setRuntimeConfig(storedCfg.url, storedCfg.anonKey)
+    }
+    val remoteConfigured = SupabaseConfig.isConfigured
+    supabaseApi = if (remoteConfigured) createSupabaseApi(SupabaseConfig.url) else null
+    _isRemoteMode.value = remoteConfigured
+
     val saved = sessionPrefs.loadSession() ?: return null
+    if (remoteConfigured && saved.accessToken.isBlank()) {
+      sessionPrefs.clearSession()
+      _currentSession.value = null
+      return null
+    }
     _currentSession.value = saved
-    if (_isRemoteMode && saved.accessToken.isNotBlank()) {
+    if (remoteConfigured && saved.accessToken.isNotBlank()) {
       val result = refreshRemoteData()
       if (result.isFailure && saved.refreshToken.isNotBlank()) {
         val refreshed = tryRefreshToken()
@@ -87,15 +114,116 @@ class StudyHubRepository(
     return _currentSession.value
   }
 
+  suspend fun connectSupabaseDatabase(rawUrl: String, rawAnonKey: String): Result<String> {
+    val cleanUrl = SupabaseConfig.normalizeUrl(rawUrl)
+    val cleanKey = rawAnonKey.trim()
+    if (!cleanUrl.startsWith("https://") || cleanUrl == "MY_SUPABASE_URL" || cleanUrl.length < 12) {
+      return Result.failure(
+        IllegalArgumentException("Enter a valid HTTPS Supabase Project URL (e.g. https://xxxx.supabase.co).")
+      )
+    }
+    if (cleanKey.isBlank() || cleanKey == "MY_SUPABASE_ANON_KEY") {
+      return Result.failure(IllegalArgumentException("Enter your Supabase Publishable or Anon key."))
+    }
+    if (SupabaseConfig.isServiceRoleKey(cleanKey)) {
+      return Result.failure(
+        IllegalArgumentException(
+          "Do not enter a service_role or secret key. Use your Publishable (sb_publishable_...) or Anon public key."
+        )
+      )
+    }
+
+    return withContext(Dispatchers.IO) {
+      try {
+        val authReq =
+          Request.Builder()
+            .url("$cleanUrl/auth/v1/settings")
+            .header("apikey", cleanKey)
+            .get()
+            .build()
+        httpClient.newCall(authReq).execute().use { resp ->
+          if (resp.code == 401 || resp.code == 403) {
+            return@withContext Result.failure(
+              IllegalStateException("Invalid Supabase API key (HTTP ${resp.code}). Verify your Publishable / Anon key.")
+            )
+          }
+          if (!resp.isSuccessful) {
+            return@withContext Result.failure(
+              IllegalStateException("Supabase project unreachable at $cleanUrl (HTTP ${resp.code}).")
+            )
+          }
+        }
+
+        val schemaMissing =
+          runCatching {
+            val restReq =
+              Request.Builder()
+                .url("$cleanUrl/rest/v1/classes?select=id&limit=1")
+                .header("apikey", cleanKey)
+                .header("Authorization", "Bearer $cleanKey")
+                .get()
+                .build()
+            httpClient.newCall(restReq).execute().use { it.code == 404 }
+          }.getOrDefault(false)
+
+        val current = _currentSession.value
+        val previousApi = supabaseApi
+        if (previousApi != null && current != null && current.accessToken.isNotBlank()) {
+          runCatching { previousApi.signOut(SupabaseConfig.anonKey, "Bearer ${current.accessToken}") }
+        }
+
+        sessionPrefs.saveSupabaseConfig(cleanUrl, cleanKey)
+        SupabaseConfig.setRuntimeConfig(cleanUrl, cleanKey)
+        supabaseApi = createSupabaseApi(cleanUrl)
+        _remoteSnapshot.value = StudyHubSnapshot()
+        _isRemoteMode.value = true
+
+        if (current != null) {
+          sessionPrefs.clearSession()
+          _currentSession.value = null
+        }
+
+        val message =
+          if (schemaMissing) {
+            "Connected to Supabase! Run supabase/schema.sql in SQL Editor, then sign in with your Supabase Admin account."
+          } else {
+            "Connected to Supabase Cloud! Sign in with your Supabase Admin account."
+          }
+        Result.success(message)
+      } catch (e: Exception) {
+        Result.failure(
+          IllegalStateException("Connection failed: ${e.localizedMessage ?: "Check project URL & internet."}")
+        )
+      }
+    }
+  }
+
+  suspend fun disconnectRuntimeSupabase(): Result<Boolean> {
+    val current = _currentSession.value
+    val oldApi = remoteApi
+    if (oldApi != null && current != null && current.accessToken.isNotBlank()) {
+      runCatching { oldApi.signOut(SupabaseConfig.anonKey, "Bearer ${current.accessToken}") }
+    }
+    sessionPrefs.clearSupabaseConfig()
+    SupabaseConfig.clearRuntimeConfig()
+    val stillRemote = SupabaseConfig.isConfigured
+    supabaseApi = if (stillRemote) createSupabaseApi(SupabaseConfig.url) else null
+    _remoteSnapshot.value = StudyHubSnapshot()
+    _isRemoteMode.value = stillRemote
+    sessionPrefs.clearSession()
+    _currentSession.value = null
+    return Result.success(stillRemote)
+  }
+
   suspend fun hasAnyLocalAdmin(): Boolean =
-    if (_isRemoteMode) true else dao.countAdmins() > 0
+    if (_isRemoteMode.value) true else dao.countAdmins() > 0
 
   suspend fun claimInitialLocalAdmin(
     fullName: String,
     email: String,
     password: String,
   ): Result<AuthSession> {
-    if (_isRemoteMode) {
+    if (_isRemoteMode.value) {
       return Result.failure(IllegalStateException("Use your Supabase Admin credentials when Supabase is configured."))
     }
     if (dao.countAdmins() > 0) {
@@ -135,21 +263,22 @@ class StudyHubRepository(
     if (!cleanEmail.contains("@") || password.isBlank()) {
       return Result.failure(IllegalArgumentException("Please enter a valid email and password."))
     }
-    return if (_isRemoteMode && supabaseApi != null) {
-      signInSupabase(cleanEmail, password, expectedRole)
+    val api = remoteApi
+    return if (api != null) {
+      signInSupabase(api, cleanEmail, password, expectedRole)
     } else {
       signInLocal(cleanEmail, password, expectedRole)
     }
   }
 
   private suspend fun signInSupabase(
+    api: SupabaseApiService,
     email: String,
     password: String,
     expectedRole: UserRole,
   ): Result<AuthSession> =
     withContext(Dispatchers.IO) {
       try {
-        val api = supabaseApi!!
         val res = api.signInWithPassword(SupabaseConfig.anonKey, SupabasePasswordSignInRequest(email, password))
         if (!res.isSuccessful || res.body() == null) {
           return@withContext Result.failure(IllegalStateException("Invalid email or password (${res.code()})."))
@@ -208,8 +337,8 @@ class StudyHubRepository(
 
   suspend fun signOut() {
     val current = _currentSession.value
-    val api = supabaseApi
-    if (_isRemoteMode && api != null && current != null && current.accessToken.isNotBlank()) {
+    val api = remoteApi
+    if (api != null && current != null && current.accessToken.isNotBlank()) {
       runCatching {
         api.signOut(SupabaseConfig.anonKey, "Bearer ${current.accessToken}")
       }
@@ -219,7 +348,7 @@ class StudyHubRepository(
   }
 
   fun observeSnapshot(userId: String, role: UserRole, studentClassId: String?): Flow<StudyHubSnapshot> {
-    return if (_isRemoteMode) {
+    return if (_isRemoteMode.value) {
       combine(_remoteSnapshot, dao.observeDownloadedNotes(), _localReadNotificationIds) { remote, downloaded, readIds ->
         filterSnapshotForRole(
           remote.copy(
@@ -312,9 +441,9 @@ class StudyHubRepository(
   }
 
   private suspend fun tryRefreshToken(): Boolean {
-    val api = supabaseApi ?: return false
+    val api = remoteApi ?: return false
     val current = _currentSession.value ?: return false
-    if (!_isRemoteMode || current.refreshToken.isBlank()) return false
+    if (current.refreshToken.isBlank()) return false
     return withContext(Dispatchers.IO) {
       try {
         val res =
@@ -342,36 +471,36 @@ class StudyHubRepository(
   }
 
   suspend fun refreshRemoteData(): Result<Unit> {
-    if (!_isRemoteMode || supabaseApi == null) return Result.success(Unit)
+    val api = remoteApi ?: return Result.success(Unit)
     var session = _currentSession.value ?: return Result.failure(IllegalStateException("Not signed in"))
     val key = SupabaseConfig.anonKey
     return withContext(Dispatchers.IO) {
       try {
         var bearer = "Bearer ${session.accessToken}"
-        var classesRes = supabaseApi.getClasses(key, bearer)
+        var classesRes = api.getClasses(key, bearer)
         if (classesRes.code() == 401 && tryRefreshToken()) {
           session = _currentSession.value ?: session
           bearer = "Bearer ${session.accessToken}"
-          classesRes = supabaseApi.getClasses(key, bearer)
+          classesRes = api.getClasses(key, bearer)
         }
         if (classesRes.code() == 401) {
           return@withContext Result.failure(IllegalStateException("Session expired. Please sign in again."))
         }
         val classes = classesRes.body().orEmpty().map { it.toDomain() }
-        val subjects = supabaseApi.getSubjects(key, bearer).body().orEmpty().map { it.toDomain() }
-        val chapters = supabaseApi.getChapters(key, bearer).body().orEmpty().map { it.toDomain() }
-        val notes = supabaseApi.getNotes(key, bearer).body().orEmpty().map { it.toDomain() }
-        val videos = supabaseApi.getVideos(key, bearer).body().orEmpty().map { it.toDomain() }
+        val subjects = api.getSubjects(key, bearer).body().orEmpty().map { it.toDomain() }
+        val chapters = api.getChapters(key, bearer).body().orEmpty().map { it.toDomain() }
+        val notes = api.getNotes(key, bearer).body().orEmpty().map { it.toDomain() }
+        val videos = api.getVideos(key, bearer).body().orEmpty().map { it.toDomain() }
         val bookmarks =
-          supabaseApi.getBookmarks(key, bearer, "eq.${session.user.id}").body().orEmpty().map { it.toDomain() }
+          api.getBookmarks(key, bearer, "eq.${session.user.id}").body().orEmpty().map { it.toDomain() }
         val notifications =
-          supabaseApi.getNotifications(key, bearer).body().orEmpty().map { it.toDomain() }
+          api.getNotifications(key, bearer).body().orEmpty().map { it.toDomain() }
         val students =
           if (session.user.role == UserRole.ADMIN) {
-            supabaseApi.getProfiles(key, bearer, roleFilter = "eq.student").body().orEmpty().map { it.toDomain() }
+            api.getProfiles(key, bearer, roleFilter = "eq.student").body().orEmpty().map { it.toDomain() }
           } else emptyList()
         val settings =
-          supabaseApi.getAppSettings(key, bearer).body()?.firstOrNull()?.toDomain() ?: AppSettings()
+          api.getAppSettings(key, bearer).body()?.firstOrNull()?.toDomain() ?: AppSettings()
 
         _remoteSnapshot.value =
           StudyHubSnapshot(
@@ -411,13 +540,14 @@ class StudyHubRepository(
     if (existingId == null && (password.isNullOrBlank() || password.length < 6)) {
       return Result.failure(IllegalArgumentException("Initial password must be at least 6 characters."))
     }
-    return if (_isRemoteMode && supabaseApi != null) {
+    val api = remoteApi
+    return if (api != null) {
       withContext(Dispatchers.IO) {
         try {
           val key = SupabaseConfig.anonKey
           val bearer = requireBearer()
           if (existingId == null) {
-            val signUpRes = supabaseApi.signUpStudentAccount(key, SupabasePasswordSignInRequest(cleanEmail, password!!))
+            val signUpRes = api.signUpStudentAccount(key, SupabasePasswordSignInRequest(cleanEmail, password!!))
             val signUpBody = signUpRes.body()
             val newId = signUpBody?.user?.id?.takeIf { it.isNotBlank() } ?: signUpBody?.id?.takeIf { it.isNotBlank() }
             if (!signUpRes.isSuccessful || newId == null) {
@@ -435,7 +565,7 @@ class StudyHubRepository(
                 "class_id" to classId,
                 "is_active" to isActive,
               )
-            val profRes = supabaseApi.upsertProfile(key, bearer, body = payload)
+            val profRes = api.upsertProfile(key, bearer, body = payload)
             if (!profRes.isSuccessful) {
               return@withContext Result.failure(IllegalStateException("Profile creation failed (${profRes.code()})."))
             }
@@ -446,7 +576,7 @@ class StudyHubRepository(
                 "class_id" to classId,
                 "is_active" to isActive,
               )
-            val res = supabaseApi.updateProfile(key, bearer, "eq.$existingId", body = payload)
+            val res = api.updateProfile(key, bearer, "eq.$existingId", body = payload)
             if (!res.isSuccessful) {
               return@withContext Result.failure(IllegalStateException("Failed to update student (${res.code()})."))
             }
@@ -481,11 +611,12 @@ class StudyHubRepository(
     }
   }
 
-  suspend fun deleteStudent(studentId: String): Result<Unit> =
-    if (_isRemoteMode && supabaseApi != null) {
+  suspend fun deleteStudent(studentId: String): Result<Unit> {
+    val api = remoteApi
+    return if (api != null) {
       withContext(Dispatchers.IO) {
         runCatching {
-          val res = supabaseApi.deleteProfile(SupabaseConfig.anonKey, requireBearer(), "eq.$studentId")
+          val res = api.deleteProfile(SupabaseConfig.anonKey, requireBearer(), "eq.$studentId")
           if (!res.isSuccessful) error("Failed to remove student (${res.code()})")
           refreshRemoteData()
           Unit
@@ -494,17 +625,19 @@ class StudyHubRepository(
     } else {
       runCatching { dao.deleteUser(studentId) }
     }
+  }
 
   // --- Admin: Classes ---
   suspend fun saveClass(existingId: String?, name: String, description: String, sortOrder: Int): Result<Unit> {
     if (name.isBlank()) return Result.failure(IllegalArgumentException("Class name is required."))
-    return if (_isRemoteMode && supabaseApi != null) {
+    val api = remoteApi
+    return if (api != null) {
       withContext(Dispatchers.IO) {
         runCatching {
           val payload = mapOf("name" to name.trim(), "description" to description.trim(), "sort_order" to sortOrder)
           val res =
-            if (existingId == null) supabaseApi.createClass(SupabaseConfig.anonKey, requireBearer(), body = payload)
-            else supabaseApi.updateClass(SupabaseConfig.anonKey, requireBearer(), "eq.$existingId", body = payload)
+            if (existingId == null) api.createClass(SupabaseConfig.anonKey, requireBearer(), body = payload)
+            else api.updateClass(SupabaseConfig.anonKey, requireBearer(), "eq.$existingId", body = payload)
           if (!res.isSuccessful) error("Class save failed (${res.code()})")
           refreshRemoteData()
           Unit
@@ -525,11 +658,12 @@ class StudyHubRepository(
     }
   }
 
-  suspend fun deleteClass(classId: String): Result<Unit> =
-    if (_isRemoteMode && supabaseApi != null) {
+  suspend fun deleteClass(classId: String): Result<Unit> {
+    val api = remoteApi
+    return if (api != null) {
       withContext(Dispatchers.IO) {
         runCatching {
-          val res = supabaseApi.deleteClass(SupabaseConfig.anonKey, requireBearer(), "eq.$classId")
+          val res = api.deleteClass(SupabaseConfig.anonKey, requireBearer(), "eq.$classId")
           if (!res.isSuccessful) error("Delete failed (${res.code()})")
           refreshRemoteData()
           Unit
@@ -541,6 +675,7 @@ class StudyHubRepository(
         dao.deleteClass(classId)
       }
     }
+  }
 
   // --- Admin: Subjects ---
   suspend fun saveSubject(
@@ -554,7 +689,8 @@ class StudyHubRepository(
     if (classId.isBlank() || name.isBlank()) {
       return Result.failure(IllegalArgumentException("Select a class and enter a subject name."))
     }
-    return if (_isRemoteMode && supabaseApi != null) {
+    val api = remoteApi
+    return if (api != null) {
       withContext(Dispatchers.IO) {
         runCatching {
           val payload =
@@ -566,8 +702,8 @@ class StudyHubRepository(
               "description" to description.trim(),
             )
           val res =
-            if (existingId == null) supabaseApi.createSubject(SupabaseConfig.anonKey, requireBearer(), body = payload)
-            else supabaseApi.updateSubject(SupabaseConfig.anonKey, requireBearer(), "eq.$existingId", body = payload)
+            if (existingId == null) api.createSubject(SupabaseConfig.anonKey, requireBearer(), body = payload)
+            else api.updateSubject(SupabaseConfig.anonKey, requireBearer(), "eq.$existingId", body = payload)
           if (!res.isSuccessful) error("Subject save failed (${res.code()})")
           refreshRemoteData()
           Unit
@@ -590,11 +726,12 @@ class StudyHubRepository(
     }
   }
 
-  suspend fun deleteSubject(subjectId: String): Result<Unit> =
-    if (_isRemoteMode && supabaseApi != null) {
+  suspend fun deleteSubject(subjectId: String): Result<Unit> {
+    val api = remoteApi
+    return if (api != null) {
       withContext(Dispatchers.IO) {
         runCatching {
-          val res = supabaseApi.deleteSubject(SupabaseConfig.anonKey, requireBearer(), "eq.$subjectId")
+          val res = api.deleteSubject(SupabaseConfig.anonKey, requireBearer(), "eq.$subjectId")
           if (!res.isSuccessful) error("Delete failed (${res.code()})")
           refreshRemoteData()
           Unit
@@ -606,6 +743,7 @@ class StudyHubRepository(
         dao.deleteSubject(subjectId)
       }
     }
+  }
 
   // --- Admin: Chapters ---
   suspend fun saveChapter(
@@ -619,7 +757,8 @@ class StudyHubRepository(
     if (classId.isBlank() || subjectId.isBlank() || title.isBlank()) {
       return Result.failure(IllegalArgumentException("Class, Subject, and Chapter title are required."))
     }
-    return if (_isRemoteMode && supabaseApi != null) {
+    val api = remoteApi
+    return if (api != null) {
       withContext(Dispatchers.IO) {
         runCatching {
           val payload =
@@ -631,8 +770,8 @@ class StudyHubRepository(
               "description" to description.trim(),
             )
           val res =
-            if (existingId == null) supabaseApi.createChapter(SupabaseConfig.anonKey, requireBearer(), body = payload)
-            else supabaseApi.updateChapter(SupabaseConfig.anonKey, requireBearer(), "eq.$existingId", body = payload)
+            if (existingId == null) api.createChapter(SupabaseConfig.anonKey, requireBearer(), body = payload)
+            else api.updateChapter(SupabaseConfig.anonKey, requireBearer(), "eq.$existingId", body = payload)
           if (!res.isSuccessful) error("Chapter save failed (${res.code()})")
           refreshRemoteData()
           Unit
@@ -655,11 +794,12 @@ class StudyHubRepository(
     }
   }
 
-  suspend fun deleteChapter(chapterId: String): Result<Unit> =
-    if (_isRemoteMode && supabaseApi != null) {
+  suspend fun deleteChapter(chapterId: String): Result<Unit> {
+    val api = remoteApi
+    return if (api != null) {
       withContext(Dispatchers.IO) {
         runCatching {
-          val res = supabaseApi.deleteChapter(SupabaseConfig.anonKey, requireBearer(), "eq.$chapterId")
+          val res = api.deleteChapter(SupabaseConfig.anonKey, requireBearer(), "eq.$chapterId")
           if (!res.isSuccessful) error("Delete failed (${res.code()})")
           refreshRemoteData()
           Unit
@@ -672,6 +812,7 @@ class StudyHubRepository(
         dao.deleteChapter(chapterId)
       }
     }
+  }
 
   // --- Admin: Notes (PDF Upload & CRUD) ---
   suspend fun readPickedPdf(uri: Uri): Result<PickedPdfFile> = pdfManager.readPickedPdf(uri)
@@ -694,7 +835,8 @@ class StudyHubRepository(
     }
     val noteId = existingNote?.id ?: UUID.randomUUID().toString()
     val now = System.currentTimeMillis()
-    return if (_isRemoteMode && supabaseApi != null) {
+    val api = remoteApi
+    return if (api != null) {
       withContext(Dispatchers.IO) {
         runCatching {
           var pdfUrl = existingNote?.pdfUrl.orEmpty()
@@ -705,7 +847,7 @@ class StudyHubRepository(
             storagePath = "notes/$noteId.pdf"
             val body = pickedPdf.bytes.toRequestBody("application/pdf".toMediaType())
             val uploadRes =
-              supabaseApi.uploadStorageObject(
+              api.uploadStorageObject(
                 objectPath = storagePath,
                 apiKey = SupabaseConfig.anonKey,
                 bearer = requireBearer(),
@@ -730,8 +872,8 @@ class StudyHubRepository(
               "is_published" to isPublished,
             )
           val res =
-            if (existingNote == null) supabaseApi.createNote(SupabaseConfig.anonKey, requireBearer(), body = payload)
-            else supabaseApi.updateNote(SupabaseConfig.anonKey, requireBearer(), "eq.$noteId", body = payload)
+            if (existingNote == null) api.createNote(SupabaseConfig.anonKey, requireBearer(), body = payload)
+            else api.updateNote(SupabaseConfig.anonKey, requireBearer(), "eq.$noteId", body = payload)
           if (!res.isSuccessful) error("Note save failed (${res.code()})")
           refreshRemoteData()
           Unit
@@ -762,11 +904,12 @@ class StudyHubRepository(
     }
   }
 
-  suspend fun deleteNote(note: StudyNote): Result<Unit> =
-    if (_isRemoteMode && supabaseApi != null) {
+  suspend fun deleteNote(note: StudyNote): Result<Unit> {
+    val api = remoteApi
+    return if (api != null) {
       withContext(Dispatchers.IO) {
         runCatching {
-          val res = supabaseApi.deleteNote(SupabaseConfig.anonKey, requireBearer(), "eq.${note.id}")
+          val res = api.deleteNote(SupabaseConfig.anonKey, requireBearer(), "eq.${note.id}")
           if (!res.isSuccessful) error("Delete failed (${res.code()})")
           refreshRemoteData()
           Unit
@@ -778,6 +921,7 @@ class StudyHubRepository(
         dao.deleteNote(note.id)
       }
     }
+  }
 
   // --- Admin: YouTube Videos ---
   suspend fun fetchYouTubeMetadata(rawUrl: String): Result<YouTubeMetadata> =
@@ -804,7 +948,8 @@ class StudyHubRepository(
     val canonicalUrl = YouTubeHelper.watchUrlForId(videoId)
     val id = existingVideo?.id ?: UUID.randomUUID().toString()
     val now = System.currentTimeMillis()
-    return if (_isRemoteMode && supabaseApi != null) {
+    val api = remoteApi
+    return if (api != null) {
       withContext(Dispatchers.IO) {
         runCatching {
           val payload =
@@ -821,8 +966,8 @@ class StudyHubRepository(
               "is_published" to isPublished,
             )
           val res =
-            if (existingVideo == null) supabaseApi.createVideo(SupabaseConfig.anonKey, requireBearer(), body = payload)
-            else supabaseApi.updateVideo(SupabaseConfig.anonKey, requireBearer(), "eq.$id", body = payload)
+            if (existingVideo == null) api.createVideo(SupabaseConfig.anonKey, requireBearer(), body = payload)
+            else api.updateVideo(SupabaseConfig.anonKey, requireBearer(), "eq.$id", body = payload)
           if (!res.isSuccessful) error("Video save failed (${res.code()})")
           refreshRemoteData()
           Unit
@@ -851,11 +996,12 @@ class StudyHubRepository(
     }
   }
 
-  suspend fun deleteVideo(videoId: String): Result<Unit> =
-    if (_isRemoteMode && supabaseApi != null) {
+  suspend fun deleteVideo(videoId: String): Result<Unit> {
+    val api = remoteApi
+    return if (api != null) {
       withContext(Dispatchers.IO) {
         runCatching {
-          val res = supabaseApi.deleteVideo(SupabaseConfig.anonKey, requireBearer(), "eq.$videoId")
+          val res = api.deleteVideo(SupabaseConfig.anonKey, requireBearer(), "eq.$videoId")
           if (!res.isSuccessful) error("Delete failed (${res.code()})")
           refreshRemoteData()
           Unit
@@ -864,15 +1010,17 @@ class StudyHubRepository(
     } else {
       runCatching { dao.deleteVideo(videoId) }
     }
+  }
 
   // --- Bookmarks ---
   suspend fun toggleBookmark(userId: String, type: BookmarkItemType, itemId: String): Result<Boolean> {
-    return if (_isRemoteMode && supabaseApi != null) {
+    val api = remoteApi
+    return if (api != null) {
       withContext(Dispatchers.IO) {
         runCatching {
           val exists = _remoteSnapshot.value.bookmarks.any { it.userId == userId && it.itemType == type && it.itemId == itemId }
           if (exists) {
-            supabaseApi.deleteBookmark(
+            api.deleteBookmark(
               SupabaseConfig.anonKey,
               requireBearer(),
               "eq.$userId",
@@ -882,7 +1030,7 @@ class StudyHubRepository(
             refreshRemoteData()
             false
           } else {
-            supabaseApi.createBookmark(
+            api.createBookmark(
               SupabaseConfig.anonKey,
               requireBearer(),
               body = mapOf("user_id" to userId, "item_type" to type.raw, "item_id" to itemId),
@@ -924,7 +1072,8 @@ class StudyHubRepository(
     if (title.isBlank() || message.isBlank()) {
       return Result.failure(IllegalArgumentException("Title and message are required."))
     }
-    return if (_isRemoteMode && supabaseApi != null) {
+    val api = remoteApi
+    return if (api != null) {
       withContext(Dispatchers.IO) {
         runCatching {
           val payload =
@@ -934,7 +1083,7 @@ class StudyHubRepository(
               "target_role" to targetRole,
               "target_class_id" to targetClassId,
             )
-          val res = supabaseApi.createNotification(SupabaseConfig.anonKey, requireBearer(), body = payload)
+          val res = api.createNotification(SupabaseConfig.anonKey, requireBearer(), body = payload)
           if (!res.isSuccessful) error("Notification failed (${res.code()})")
           refreshRemoteData()
           Unit
@@ -958,18 +1107,19 @@ class StudyHubRepository(
   }
 
   suspend fun markNotificationRead(id: String) {
-    if (_isRemoteMode) {
+    if (_isRemoteMode.value) {
       _localReadNotificationIds.value = _localReadNotificationIds.value + id
     } else {
       dao.markNotificationRead(id)
     }
   }
 
-  suspend fun deleteNotification(id: String): Result<Unit> =
-    if (_isRemoteMode && supabaseApi != null) {
+  suspend fun deleteNotification(id: String): Result<Unit> {
+    val api = remoteApi
+    return if (api != null) {
       withContext(Dispatchers.IO) {
         runCatching {
-          supabaseApi.deleteNotification(SupabaseConfig.anonKey, requireBearer(), "eq.$id")
+          api.deleteNotification(SupabaseConfig.anonKey, requireBearer(), "eq.$id")
           refreshRemoteData()
           Unit
         }
@@ -977,10 +1127,12 @@ class StudyHubRepository(
     } else {
       runCatching { dao.deleteNotification(id) }
     }
+  }
 
   // --- App Settings ---
-  suspend fun saveAppSettings(settings: AppSettings): Result<Unit> =
-    if (_isRemoteMode && supabaseApi != null) {
+  suspend fun saveAppSettings(settings: AppSettings): Result<Unit> {
+    val api = remoteApi
+    return if (api != null) {
       withContext(Dispatchers.IO) {
         runCatching {
           val payload =
@@ -990,7 +1142,7 @@ class StudyHubRepository(
               "allow_downloads" to settings.allowDownloads,
               "welcome_banner_text" to settings.welcomeBannerText,
             )
-          val res = supabaseApi.updateAppSettings(SupabaseConfig.anonKey, requireBearer(), body = payload)
+          val res = api.updateAppSettings(SupabaseConfig.anonKey, requireBearer(), body = payload)
           if (!res.isSuccessful) error("Settings update failed (${res.code()})")
           refreshRemoteData()
           Unit
@@ -1009,6 +1161,7 @@ class StudyHubRepository(
         )
       }
     }
+  }
 
   // --- PDF Download & Viewer File Resolution ---
   suspend fun downloadNotePdf(
@@ -1065,9 +1218,10 @@ class StudyHubRepository(
     val localFile = pdfManager.resolveReadableFile(note.pdfUrl)
     if (localFile != null) return localFile.readBytes()
 
-    if (_isRemoteMode && supabaseApi != null && note.storagePath.isNotBlank()) {
+    val api = remoteApi
+    if (api != null && note.storagePath.isNotBlank()) {
       val res =
-        supabaseApi.downloadStorageObject(
+        api.downloadStorageObject(
           objectPath = note.storagePath,
           apiKey = SupabaseConfig.anonKey,
           bearer = requireBearer(),
@@ -1128,7 +1282,8 @@ class StudyHubRepository(
           ?.sumOf { it.length() } ?: 0L
       val downloadsBytes = snapshot.downloadedNotes.sumOf { it.fileSizeBytes }
 
-      if (_isRemoteMode && supabaseApi != null) {
+      val api = remoteApi
+      if (api != null) {
         val key = SupabaseConfig.anonKey
         val bearer = requireBearer()
         suspend fun checkTable(
@@ -1149,14 +1304,14 @@ class StudyHubRepository(
 
         val checks =
           listOf(
-            checkTable("profiles") { supabaseApi.getProfiles(key, bearer) },
-            checkTable("classes") { supabaseApi.getClasses(key, bearer) },
-            checkTable("subjects") { supabaseApi.getSubjects(key, bearer) },
-            checkTable("chapters") { supabaseApi.getChapters(key, bearer) },
-            checkTable("notes") { supabaseApi.getNotes(key, bearer) },
-            checkTable("videos") { supabaseApi.getVideos(key, bearer) },
-            checkTable("notifications") { supabaseApi.getNotifications(key, bearer) },
-            checkTable("app_settings") { supabaseApi.getAppSettings(key, bearer) },
+            checkTable("profiles") { api.getProfiles(key, bearer) },
+            checkTable("classes") { api.getClasses(key, bearer) },
+            checkTable("subjects") { api.getSubjects(key, bearer) },
+            checkTable("chapters") { api.getChapters(key, bearer) },
+            checkTable("notes") { api.getNotes(key, bearer) },
+            checkTable("videos") { api.getVideos(key, bearer) },
+            checkTable("notifications") { api.getNotifications(key, bearer) },
+            checkTable("app_settings") { api.getAppSettings(key, bearer) },
           )
         DatabaseDiagnosticReport(
           isCloudMode = true,
@@ -1190,7 +1345,7 @@ class StudyHubRepository(
   fun buildDatabaseBackupJson(snapshot: StudyHubSnapshot): String {
     val root = JSONObject()
     root.put("exportedAtMillis", System.currentTimeMillis())
-    root.put("backendMode", if (_isRemoteMode) "supabase" else "sqlite")
+    root.put("backendMode", if (_isRemoteMode.value) "supabase" else "sqlite")
 
     root.put(
       "classes",

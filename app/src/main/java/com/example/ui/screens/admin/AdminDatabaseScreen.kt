@@ -67,10 +67,13 @@ import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.compose.material.icons.rounded.Link
+import androidx.compose.material.icons.rounded.LinkOff
 import com.example.data.model.StudyNote
 import com.example.data.repository.formatDateShort
 import com.example.data.repository.formatFileSize
 import com.example.ui.components.ConfirmDeleteDialog
+import com.example.ui.components.ConnectSupabaseDialog
 import com.example.ui.components.EmptyStateCard
 import com.example.ui.components.GradientButton
 import com.example.ui.components.SectionContainerCard
@@ -115,7 +118,11 @@ private data class DatabaseRowItem(
 fun AdminDatabaseScreen(
   uiState: StudyHubUiState,
   isSupabaseConfigured: Boolean,
+  hasRuntimeSupabaseOverride: Boolean,
+  currentEndpointUrl: String,
   onBack: () -> Unit,
+  onConnectSupabase: (url: String, anonKey: String, onResult: (Result<String>) -> Unit) -> Unit,
+  onDisconnectSupabase: () -> Unit,
   onSyncNow: () -> Unit,
   onRunDiagnostics: () -> Unit,
   onExportBackup: (Uri) -> Unit,
@@ -139,6 +146,8 @@ fun AdminDatabaseScreen(
   var searchQuery by remember { mutableStateOf("") }
   var pendingDeleteRow by remember { mutableStateOf<DatabaseRowItem?>(null) }
   var confirmClearDownloads by remember { mutableStateOf(false) }
+  var showConnectSupabaseDialog by remember { mutableStateOf(false) }
+  var confirmDisconnectSupabase by remember { mutableStateOf(false) }
 
   val backupLauncher =
     rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument("application/json")) { uri ->
@@ -313,7 +322,9 @@ fun AdminDatabaseScreen(
                   color = PureWhite,
                 )
                 Text(
-                  text = report?.endpointLabel ?: if (isSupabaseConfigured) "Connected via Secrets" else "studyhub.db",
+                  text =
+                    report?.endpointLabel
+                      ?: if (isSupabaseConfigured) currentEndpointUrl else "studyhub.db",
                   style = MaterialTheme.typography.bodySmall,
                   color = PureWhite.copy(alpha = 0.85f),
                   maxLines = 1,
@@ -324,6 +335,76 @@ fun AdminDatabaseScreen(
                   text = "$totalRecords Total Records • ${snap.downloadedNotes.size} Offline PDFs",
                   style = MaterialTheme.typography.labelMedium,
                   color = PureWhite,
+                )
+              }
+            }
+          }
+        }
+
+        // 1b. Supabase Cloud Connection Card
+        item {
+          SectionContainerCard(
+            title = "Supabase Cloud Connection",
+            icon = Icons.Rounded.Link,
+            actionText = null,
+          ) {
+            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+              if (isSupabaseConfigured) {
+                Row(
+                  modifier =
+                    Modifier.fillMaxWidth()
+                      .clip(RoundedCornerShape(14.dp))
+                      .background(SoftMint)
+                      .padding(horizontal = 12.dp, vertical = 10.dp),
+                  verticalAlignment = Alignment.CenterVertically,
+                ) {
+                  Icon(Icons.Rounded.CloudDone, contentDescription = null, tint = EmeraldGreen, modifier = Modifier.size(20.dp))
+                  Spacer(Modifier.width(8.dp))
+                  Column(modifier = Modifier.weight(1f)) {
+                    Text("Connected to Supabase", style = MaterialTheme.typography.labelLarge, color = DarkNavy, fontWeight = FontWeight.Bold)
+                    Text(
+                      text = currentEndpointUrl,
+                      style = MaterialTheme.typography.bodySmall,
+                      color = SlateText,
+                      maxLines = 1,
+                      overflow = TextOverflow.Ellipsis,
+                    )
+                  }
+                }
+                Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                  OutlinedButton(
+                    onClick = { showConnectSupabaseDialog = true },
+                    shape = RoundedCornerShape(14.dp),
+                    modifier = Modifier.weight(1f).testTag("db_connect_supabase_button"),
+                  ) {
+                    Icon(Icons.Rounded.Link, contentDescription = null, modifier = Modifier.size(18.dp))
+                    Spacer(Modifier.width(6.dp))
+                    Text("Update Project", maxLines = 1)
+                  }
+                  if (hasRuntimeSupabaseOverride) {
+                    OutlinedButton(
+                      onClick = { confirmDisconnectSupabase = true },
+                      shape = RoundedCornerShape(14.dp),
+                      colors = ButtonDefaults.outlinedButtonColors(contentColor = DangerRed),
+                      modifier = Modifier.weight(1f).testTag("db_disconnect_supabase_button"),
+                    ) {
+                      Icon(Icons.Rounded.LinkOff, contentDescription = null, modifier = Modifier.size(18.dp))
+                      Spacer(Modifier.width(6.dp))
+                      Text("Use Local DB", maxLines = 1)
+                    }
+                  }
+                }
+              } else {
+                Text(
+                  text = "Currently using local Room SQLite. Connect your Supabase Project URL and Publishable/Anon key to sync students, notes, and videos in the cloud.",
+                  style = MaterialTheme.typography.bodySmall,
+                  color = SlateText,
+                )
+                GradientButton(
+                  text = "Connect Supabase Database",
+                  onClick = { showConnectSupabaseDialog = true },
+                  gradient = Brush.horizontalGradient(listOf(RoyalPurple, ElectricBlue)),
+                  modifier = Modifier.fillMaxWidth().testTag("db_connect_supabase_button"),
                 )
               }
             }
@@ -589,6 +670,26 @@ fun AdminDatabaseScreen(
         confirmClearDownloads = false
       },
       onDismiss = { confirmClearDownloads = false },
+    )
+  }
+
+  if (showConnectSupabaseDialog) {
+    ConnectSupabaseDialog(
+      initialUrl = if (isSupabaseConfigured) currentEndpointUrl else "",
+      onConnect = onConnectSupabase,
+      onDismiss = { showConnectSupabaseDialog = false },
+    )
+  }
+
+  if (confirmDisconnectSupabase) {
+    ConfirmDeleteDialog(
+      title = "Switch to Local SQLite",
+      message = "Disconnect your runtime Supabase project and switch back to local Room SQLite storage? You will return to the login screen.",
+      onConfirm = {
+        confirmDisconnectSupabase = false
+        onDisconnectSupabase()
+      },
+      onDismiss = { confirmDisconnectSupabase = false },
     )
   }
 }

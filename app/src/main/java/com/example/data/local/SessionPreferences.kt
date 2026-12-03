@@ -19,6 +19,12 @@ import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.withContext
 
 private val Context.sessionDataStore by preferencesDataStore(name = "studyhub_session")
+private val Context.backendConfigDataStore by preferencesDataStore(name = "studyhub_backend_config")
+
+data class StoredSupabaseConfig(
+  val url: String,
+  val anonKey: String,
+)
 
 class SessionPreferences(private val context: Context) {
   private object Keys {
@@ -29,6 +35,11 @@ class SessionPreferences(private val context: Context) {
     val CLASS_ID = stringPreferencesKey("class_id")
     val ACCESS_TOKEN = stringPreferencesKey("access_token")
     val REFRESH_TOKEN = stringPreferencesKey("refresh_token")
+  }
+
+  private object BackendKeys {
+    val SUPABASE_URL = stringPreferencesKey("supabase_url")
+    val SUPABASE_ANON_KEY = stringPreferencesKey("supabase_anon_key")
   }
 
   suspend fun saveSession(session: AuthSession) {
@@ -70,6 +81,25 @@ class SessionPreferences(private val context: Context) {
 
   suspend fun clearSession() {
     context.sessionDataStore.edit { it.clear() }
+  }
+
+  suspend fun saveSupabaseConfig(url: String, anonKey: String) {
+    context.backendConfigDataStore.edit { prefs ->
+      prefs[BackendKeys.SUPABASE_URL] = url
+      prefs[BackendKeys.SUPABASE_ANON_KEY] = anonKey
+    }
+  }
+
+  suspend fun loadSupabaseConfig(): StoredSupabaseConfig? {
+    val prefs = context.backendConfigDataStore.data.first()
+    val url = prefs[BackendKeys.SUPABASE_URL]?.trim().orEmpty()
+    val key = prefs[BackendKeys.SUPABASE_ANON_KEY]?.trim().orEmpty()
+    if (url.isBlank() || key.isBlank()) return null
+    return StoredSupabaseConfig(url = url, anonKey = key)
+  }
+
+  suspend fun clearSupabaseConfig() {
+    context.backendConfigDataStore.edit { it.clear() }
   }
 }
 

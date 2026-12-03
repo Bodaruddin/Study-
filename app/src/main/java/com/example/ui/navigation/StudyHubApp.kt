@@ -141,6 +141,7 @@ private sealed interface StudentSubRoute {
 fun StudyHubApp(viewModel: StudyHubViewModel = viewModel(factory = StudyHubViewModel.Factory)) {
   val authState by viewModel.authState.collectAsStateWithLifecycle()
   val uiState by viewModel.uiState.collectAsStateWithLifecycle()
+  val isSupabaseConfigured by viewModel.isSupabaseConfigured.collectAsStateWithLifecycle()
   val snackbarHostState = remember { SnackbarHostState() }
 
   LaunchedEffect(uiState.toastMessage) {
@@ -165,11 +166,17 @@ fun StudyHubApp(viewModel: StudyHubViewModel = viewModel(factory = StudyHubViewM
         is AuthUiState.Unauthenticated -> {
           AuthScreen(
             authState = currentAuth,
+            hasRuntimeSupabaseOverride = viewModel.hasRuntimeSupabaseOverride,
+            currentEndpointUrl = viewModel.currentEndpointUrl,
             onSignIn = { email, password, role -> viewModel.signIn(email, password, role) },
             onClaimInitialAdmin = { name, email, password ->
               viewModel.claimInitialAdmin(name, email, password)
             },
             onClearError = { viewModel.clearAuthError() },
+            onConnectSupabase = { url, key, onResult ->
+              viewModel.connectSupabaseDatabase(url, key, onResult)
+            },
+            onDisconnectSupabase = { viewModel.disconnectSupabaseDatabase() },
           )
         }
 
@@ -180,6 +187,7 @@ fun StudyHubApp(viewModel: StudyHubViewModel = viewModel(factory = StudyHubViewM
               AdminPanelHost(
                 user = user,
                 uiState = uiState,
+                isSupabaseConfigured = isSupabaseConfigured,
                 viewModel = viewModel,
               )
             } else {
@@ -205,6 +213,7 @@ fun StudyHubApp(viewModel: StudyHubViewModel = viewModel(factory = StudyHubViewM
 private fun AdminPanelHost(
   user: UserProfile,
   uiState: StudyHubUiState,
+  isSupabaseConfigured: Boolean,
   viewModel: StudyHubViewModel,
 ) {
   var selectedTab by remember { mutableStateOf(AdminNavTab.DASHBOARD) }
@@ -303,8 +312,14 @@ private fun AdminPanelHost(
     is AdminSubRoute.Database -> {
       AdminDatabaseScreen(
         uiState = uiState,
-        isSupabaseConfigured = viewModel.isSupabaseConfigured,
+        isSupabaseConfigured = isSupabaseConfigured,
+        hasRuntimeSupabaseOverride = viewModel.hasRuntimeSupabaseOverride,
+        currentEndpointUrl = viewModel.currentEndpointUrl,
         onBack = { subRoute = AdminSubRoute.None },
+        onConnectSupabase = { url, key, onResult ->
+          viewModel.connectSupabaseDatabase(url, key, onResult)
+        },
+        onDisconnectSupabase = { viewModel.disconnectSupabaseDatabase() },
         onSyncNow = { viewModel.refreshData() },
         onRunDiagnostics = { viewModel.runDatabaseDiagnostics() },
         onExportBackup = { uri -> viewModel.exportDatabaseBackup(uri) },
@@ -444,7 +459,7 @@ private fun AdminPanelHost(
                   AdminNavTab.DASHBOARD -> {
                     AdminDashboardScreen(
                       uiState = uiState,
-                      isSupabaseConfigured = viewModel.isSupabaseConfigured,
+                      isSupabaseConfigured = isSupabaseConfigured,
                       onUploadNotesClick = { subRoute = AdminSubRoute.UploadNote() },
                       onAddVideoClick = { subRoute = AdminSubRoute.AddVideo() },
                       onManageContentClick = { tab -> subRoute = AdminSubRoute.ManageContent(tab) },
@@ -471,7 +486,7 @@ private fun AdminPanelHost(
                   AdminNavTab.SETTINGS -> {
                     AdminSettingsScreen(
                       uiState = uiState,
-                      isSupabaseConfigured = viewModel.isSupabaseConfigured,
+                      isSupabaseConfigured = isSupabaseConfigured,
                       onSaveSettings = { viewModel.saveAppSettings(it) },
                       onOpenClasses = { subRoute = AdminSubRoute.Classes },
                       onOpenSubjects = { subRoute = AdminSubRoute.Subjects },

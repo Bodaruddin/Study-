@@ -57,8 +57,13 @@ class StudyHubViewModel(private val repository: StudyHubRepository) : ViewModel(
 
   private var observerJob: Job? = null
 
-  val isSupabaseConfigured: Boolean
-    get() = repository.isSupabaseConfigured
+  val isSupabaseConfigured: kotlinx.coroutines.flow.StateFlow<Boolean> = repository.isSupabaseConfigured
+
+  val hasRuntimeSupabaseOverride: Boolean
+    get() = repository.hasRuntimeOverride
+
+  val currentEndpointUrl: String
+    get() = repository.currentEndpointLabel
 
   init {
     viewModelScope.launch {
@@ -71,7 +76,7 @@ class StudyHubViewModel(private val repository: StudyHubRepository) : ViewModel(
         _authState.value =
           AuthUiState.Unauthenticated(
             hasLocalAdmin = hasAdmin,
-            isSupabaseConfigured = repository.isSupabaseConfigured,
+            isSupabaseConfigured = repository.isSupabaseConfigured.value,
           )
       }
     }
@@ -146,7 +151,59 @@ class StudyHubViewModel(private val repository: StudyHubRepository) : ViewModel(
       _authState.value =
         AuthUiState.Unauthenticated(
           hasLocalAdmin = hasAdmin,
-          isSupabaseConfigured = repository.isSupabaseConfigured,
+          isSupabaseConfigured = repository.isSupabaseConfigured.value,
+        )
+    }
+  }
+
+  fun connectSupabaseDatabase(
+    url: String,
+    anonKey: String,
+    onResult: (Result<String>) -> Unit = {},
+  ) {
+    viewModelScope.launch {
+      val wasAuthenticated = _authState.value is AuthUiState.Authenticated
+      val res = repository.connectSupabaseDatabase(url, anonKey)
+      res.fold(
+        onSuccess = { message ->
+          if (wasAuthenticated) {
+            observerJob?.cancel()
+            observerJob = null
+          }
+          _uiState.value = StudyHubUiState(toastMessage = message)
+          _authState.value =
+            AuthUiState.Unauthenticated(
+              hasLocalAdmin = true,
+              isSupabaseConfigured = repository.isSupabaseConfigured.value,
+              isSubmitting = false,
+              error = null,
+            )
+          onResult(res)
+        },
+        onFailure = {
+          onResult(res)
+        },
+      )
+    }
+  }
+
+  fun disconnectSupabaseDatabase() {
+    observerJob?.cancel()
+    observerJob = null
+    viewModelScope.launch {
+      val res = repository.disconnectRuntimeSupabase()
+      val stillRemote = res.getOrDefault(false)
+      val hasAdmin = repository.hasAnyLocalAdmin()
+      _uiState.value =
+        StudyHubUiState(
+          toastMessage =
+            if (stillRemote) "Reverted to build-time Supabase config. Please sign in."
+            else "Switched to Local SQLite Database. Please sign in.",
+        )
+      _authState.value =
+        AuthUiState.Unauthenticated(
+          hasLocalAdmin = hasAdmin,
+          isSupabaseConfigured = stillRemote,
         )
     }
   }
