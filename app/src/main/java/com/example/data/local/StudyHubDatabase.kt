@@ -20,6 +20,9 @@ interface StudyHubDao {
   @Query("SELECT * FROM local_users WHERE LOWER(email) = LOWER(:email) LIMIT 1")
   suspend fun findUserByEmail(email: String): LocalUserEntity?
 
+  @Query("SELECT * FROM local_users WHERE LOWER(fullName) = LOWER(:name) ORDER BY CASE WHEN role = 'admin' THEN 0 ELSE 1 END LIMIT 1")
+  suspend fun findUserByName(name: String): LocalUserEntity?
+
   @Query("SELECT * FROM local_users WHERE id = :id LIMIT 1")
   suspend fun findUserById(id: String): LocalUserEntity?
 
@@ -91,6 +94,19 @@ interface StudyHubDao {
   @Query("DELETE FROM videos WHERE chapterId = :chapterId")
   suspend fun deleteVideosForChapter(chapterId: String)
 
+  // Questions
+  @Query("SELECT * FROM questions ORDER BY createdAtMillis DESC")
+  fun observeQuestions(): Flow<List<QuestionEntity>>
+
+  @Insert(onConflict = OnConflictStrategy.REPLACE)
+  suspend fun upsertQuestion(entity: QuestionEntity)
+
+  @Query("DELETE FROM questions WHERE id = :id")
+  suspend fun deleteQuestion(id: String)
+
+  @Query("DELETE FROM questions WHERE chapterId = :chapterId")
+  suspend fun deleteQuestionsForChapter(chapterId: String)
+
   // Bookmarks
   @Query("SELECT * FROM bookmarks WHERE userId = :userId ORDER BY createdAtMillis DESC")
   fun observeBookmarks(userId: String): Flow<List<BookmarkEntity>>
@@ -146,12 +162,13 @@ interface StudyHubDao {
     ChapterEntity::class,
     NoteEntity::class,
     VideoEntity::class,
+    QuestionEntity::class,
     BookmarkEntity::class,
     NotificationEntity::class,
     AppSettingsEntity::class,
     DownloadedNoteEntity::class,
   ],
-  version = 1,
+  version = 2,
   exportSchema = false,
 )
 abstract class StudyHubDatabase : RoomDatabase() {

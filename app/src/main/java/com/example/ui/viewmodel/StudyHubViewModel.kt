@@ -14,6 +14,7 @@ import com.example.data.model.BookmarkItemType
 import com.example.data.model.DatabaseDiagnosticReport
 import com.example.data.model.StudyHubSnapshot
 import com.example.data.model.StudyNote
+import com.example.data.model.StudyQuestion
 import com.example.data.model.StudyVideo
 import com.example.data.model.UserProfile
 import com.example.data.model.UserRole
@@ -335,6 +336,37 @@ class StudyHubViewModel(private val repository: StudyHubRepository) : ViewModel(
 
   fun deleteVideo(videoId: String) {
     runMutation("Video deleted") { repository.deleteVideo(videoId) }
+  }
+
+  fun saveQuestion(
+    existingQuestion: StudyQuestion?,
+    classId: String,
+    subjectId: String,
+    chapterId: String,
+    questionText: String,
+    answerText: String,
+    options: List<String>,
+    correctOptionIndex: Int?,
+    isPublished: Boolean,
+    onDone: () -> Unit = {},
+  ) {
+    runMutation(if (existingQuestion == null) "Question added" else "Question updated", onDone) {
+      repository.saveQuestion(
+        existingQuestion,
+        classId,
+        subjectId,
+        chapterId,
+        questionText,
+        answerText,
+        options,
+        correctOptionIndex,
+        isPublished,
+      )
+    }
+  }
+
+  fun deleteQuestion(questionId: String) {
+    runMutation("Question deleted") { repository.deleteQuestion(questionId) }
   }
 
   fun saveStudent(

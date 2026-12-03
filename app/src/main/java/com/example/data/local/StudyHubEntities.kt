@@ -80,6 +80,21 @@ data class VideoEntity(
   val updatedAtMillis: Long,
 )
 
+@Entity(tableName = "questions")
+data class QuestionEntity(
+  @PrimaryKey val id: String,
+  val classId: String,
+  val subjectId: String,
+  val chapterId: String,
+  val questionText: String,
+  val answerText: String,
+  val optionsJson: String,
+  val correctOptionIndex: Int?,
+  val isPublished: Boolean,
+  val createdAtMillis: Long,
+  val updatedAtMillis: Long,
+)
+
 @Entity(tableName = "bookmarks")
 data class BookmarkEntity(
   @PrimaryKey val id: String,

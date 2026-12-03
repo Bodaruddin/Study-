@@ -22,6 +22,9 @@ object SupabaseConfig {
   val hasRuntimeOverride: Boolean
     get() = isValidPair(runtimeUrl, runtimeAnonKey)
 
+  private const val DEFAULT_SUPABASE_URL = "https://veyxaycnyeycstakowjc.supabase.co"
+  private const val DEFAULT_SUPABASE_PUBLISHABLE_KEY = "sb_publishable_zkTNy6odf8p3MWoQR9yQKg_FXJZAT5z"
+
   private val buildUrl: String
     get() = normalizeUrl(BuildConfig.SUPABASE_URL)
 
@@ -29,10 +32,20 @@ object SupabaseConfig {
     get() = BuildConfig.SUPABASE_ANON_KEY.trim()
 
   val url: String
-    get() = if (isValidPair(runtimeUrl, runtimeAnonKey)) runtimeUrl else buildUrl
+    get() =
+      when {
+        isValidPair(runtimeUrl, runtimeAnonKey) -> runtimeUrl
+        isValidPair(buildUrl, buildAnonKey) -> buildUrl
+        else -> DEFAULT_SUPABASE_URL
+      }
 
   val anonKey: String
-    get() = if (isValidPair(runtimeUrl, runtimeAnonKey)) runtimeAnonKey else buildAnonKey
+    get() =
+      when {
+        isValidPair(runtimeUrl, runtimeAnonKey) -> runtimeAnonKey
+        isValidPair(buildUrl, buildAnonKey) -> buildAnonKey
+        else -> DEFAULT_SUPABASE_PUBLISHABLE_KEY
+      }
 
   val isConfigured: Boolean
     get() = isValidPair(url, anonKey)

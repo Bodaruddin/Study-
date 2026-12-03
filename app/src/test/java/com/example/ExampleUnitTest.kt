@@ -9,11 +9,13 @@ import com.example.data.model.DownloadedNote
 import com.example.data.model.StudyClass
 import com.example.data.model.StudyHubSnapshot
 import com.example.data.model.StudyNote
+import com.example.data.model.StudyQuestion
 import com.example.data.model.StudyVideo
 import com.example.data.model.Subject
 import com.example.data.model.UserRole
 import com.example.data.remote.SupabaseConfig
 import com.example.data.remote.YouTubeHelper
+import com.example.data.repository.StudyHubRepository
 import com.example.data.repository.StudySnapshotFilter
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -54,6 +56,8 @@ class ExampleUnitTest {
     assertEquals("https://demo.supabase.co", SupabaseConfig.url)
     SupabaseConfig.clearRuntimeConfig()
     assertFalse(SupabaseConfig.hasRuntimeOverride)
+    assertTrue(SupabaseConfig.isConfigured)
+    assertTrue(SupabaseConfig.url.startsWith("https://"))
   }
 
   @Test
@@ -91,6 +95,12 @@ class ExampleUnitTest {
             StudyVideo(id = "vid-10-pub", classId = "cls-10", subjectId = "sub-10-math", chapterId = "ch-10", title = "Class 10 Video", youtubeUrl = "https://youtu.be/xyz12345678", youtubeVideoId = "xyz12345678", thumbnailUrl = "", isPublished = true),
             StudyVideo(id = "vid-10-draft", classId = "cls-10", subjectId = "sub-10-math", chapterId = "ch-10", title = "Draft 10 Video", youtubeUrl = "https://youtu.be/drf12345678", youtubeVideoId = "drf12345678", thumbnailUrl = "", isPublished = false),
           ),
+        questions =
+          listOf(
+            StudyQuestion(id = "q-9", classId = "cls-9", subjectId = "sub-9-math", chapterId = "ch-9", questionText = "Class 9 Q", answerText = "9"),
+            StudyQuestion(id = "q-10-pub", classId = "cls-10", subjectId = "sub-10-math", chapterId = "ch-10", questionText = "Class 10 Q", answerText = "10"),
+            StudyQuestion(id = "q-10-draft", classId = "cls-10", subjectId = "sub-10-math", chapterId = "ch-10", questionText = "Draft 10 Q", answerText = "10", isPublished = false),
+          ),
         bookmarks =
           listOf(
             BookmarkItem(id = "bm-1", userId = "stu-1", itemType = BookmarkItemType.NOTE, itemId = "note-9"),
@@ -119,6 +129,7 @@ class ExampleUnitTest {
     assertEquals(listOf("ch-10"), filtered.chapters.map { it.id })
     assertEquals(listOf("note-10-pub"), filtered.notes.map { it.id })
     assertEquals(listOf("vid-10-pub"), filtered.videos.map { it.id })
+    assertEquals(listOf("q-10-pub"), filtered.questions.map { it.id })
     assertEquals(listOf("bm-2", "bm-4"), filtered.bookmarks.map { it.id })
     assertEquals(listOf("note-10-pub"), filtered.downloadedNotes.map { it.noteId })
     assertEquals(listOf("n-all", "n-10"), filtered.notifications.map { it.id })
@@ -134,5 +145,11 @@ class ExampleUnitTest {
     assertEquals(UserRole.ADMIN, UserRole.fromRaw("ADMIN"))
     assertEquals(UserRole.STUDENT, UserRole.fromRaw("student"))
     assertEquals(UserRole.STUDENT, UserRole.fromRaw(null))
+  }
+
+  @Test
+  fun loginIdentifier_resolvesNameAndEmail() {
+    assertEquals("momrooj@nextgen.local", StudyHubRepository.resolveSupabaseLoginEmail("Momrooj"))
+    assertEquals("momroojali35@gmail.com", StudyHubRepository.resolveSupabaseLoginEmail("  MomroojAli35@gmail.com "))
   }
 }

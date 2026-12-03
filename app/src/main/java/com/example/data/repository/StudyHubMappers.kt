@@ -8,6 +8,7 @@ import com.example.data.local.DownloadedNoteEntity
 import com.example.data.local.LocalUserEntity
 import com.example.data.local.NoteEntity
 import com.example.data.local.NotificationEntity
+import com.example.data.local.QuestionEntity
 import com.example.data.local.SubjectEntity
 import com.example.data.local.VideoEntity
 import com.example.data.model.AppNotification
@@ -18,6 +19,7 @@ import com.example.data.model.Chapter
 import com.example.data.model.DownloadedNote
 import com.example.data.model.StudyClass
 import com.example.data.model.StudyNote
+import com.example.data.model.StudyQuestion
 import com.example.data.model.StudyVideo
 import com.example.data.model.Subject
 import com.example.data.model.UserProfile
@@ -29,8 +31,10 @@ import com.example.data.remote.SupabaseClassDto
 import com.example.data.remote.SupabaseNoteDto
 import com.example.data.remote.SupabaseNotificationDto
 import com.example.data.remote.SupabaseProfileDto
+import com.example.data.remote.SupabaseQuestionDto
 import com.example.data.remote.SupabaseSubjectDto
 import com.example.data.remote.SupabaseVideoDto
+import org.json.JSONArray
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
@@ -92,6 +96,30 @@ fun VideoEntity.toDomain() =
     youtubeUrl, youtubeVideoId, thumbnailUrl, durationText, isPublished, createdAtMillis, updatedAtMillis,
   )
 
+internal fun parseOptionsJson(raw: String): List<String> =
+  runCatching {
+    val arr = JSONArray(raw.ifBlank { "[]" })
+    List(arr.length()) { idx -> arr.optString(idx).orEmpty() }.filter { it.isNotBlank() }
+  }.getOrDefault(emptyList())
+
+internal fun encodeOptionsJson(options: List<String>): String =
+  JSONArray().apply { options.forEach { put(it) } }.toString()
+
+fun QuestionEntity.toDomain() =
+  StudyQuestion(
+    id = id,
+    classId = classId,
+    subjectId = subjectId,
+    chapterId = chapterId,
+    questionText = questionText,
+    answerText = answerText,
+    options = parseOptionsJson(optionsJson),
+    correctOptionIndex = correctOptionIndex,
+    isPublished = isPublished,
+    createdAtMillis = createdAtMillis,
+    updatedAtMillis = updatedAtMillis,
+  )
+
 fun BookmarkEntity.toDomain() =
   BookmarkItem(id, userId, BookmarkItemType.fromRaw(itemType), itemId, createdAtMillis)
 
@@ -129,6 +157,21 @@ fun SupabaseVideoDto.toDomain() =
     id, classId, subjectId, chapterId, title, description,
     youtubeUrl, youtubeVideoId, thumbnailUrl, durationText, isPublished,
     parseIsoTimestampMillis(createdAt), parseIsoTimestampMillis(updatedAt),
+  )
+
+fun SupabaseQuestionDto.toDomain() =
+  StudyQuestion(
+    id = id,
+    classId = classId,
+    subjectId = subjectId,
+    chapterId = chapterId,
+    questionText = questionText,
+    answerText = answerText,
+    options = options.filter { it.isNotBlank() },
+    correctOptionIndex = correctOptionIndex,
+    isPublished = isPublished,
+    createdAtMillis = parseIsoTimestampMillis(createdAt),
+    updatedAtMillis = parseIsoTimestampMillis(updatedAt),
   )
 
 fun SupabaseBookmarkDto.toDomain() =

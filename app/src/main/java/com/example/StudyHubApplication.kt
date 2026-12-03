@@ -2,6 +2,8 @@ package com.example
 
 import android.app.Application
 import androidx.room.Room
+import androidx.room.migration.Migration
+import androidx.sqlite.db.SupportSQLiteDatabase
 import com.example.data.local.PdfFileManager
 import com.example.data.local.SessionPreferences
 import com.example.data.local.StudyHubDatabase
@@ -21,8 +23,32 @@ class StudyHubApplication : Application() {
 
   override fun onCreate() {
     super.onCreate()
+    val migration1To2 =
+      object : Migration(1, 2) {
+        override fun migrate(db: SupportSQLiteDatabase) {
+          db.execSQL(
+            """
+            CREATE TABLE IF NOT EXISTS `questions` (
+              `id` TEXT NOT NULL,
+              `classId` TEXT NOT NULL,
+              `subjectId` TEXT NOT NULL,
+              `chapterId` TEXT NOT NULL,
+              `questionText` TEXT NOT NULL,
+              `answerText` TEXT NOT NULL,
+              `optionsJson` TEXT NOT NULL,
+              `correctOptionIndex` INTEGER,
+              `isPublished` INTEGER NOT NULL,
+              `createdAtMillis` INTEGER NOT NULL,
+              `updatedAtMillis` INTEGER NOT NULL,
+              PRIMARY KEY(`id`)
+            )
+            """.trimIndent()
+          )
+        }
+      }
     val db =
       Room.databaseBuilder(applicationContext, StudyHubDatabase::class.java, "studyhub.db")
+        .addMigrations(migration1To2)
         .fallbackToDestructiveMigration(dropAllTables = false)
         .build()
 

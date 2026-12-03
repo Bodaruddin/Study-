@@ -113,6 +113,21 @@ create table if not exists public.videos (
   updated_at timestamptz not null default now()
 );
 
+-- 6b. Practice & Important Questions
+create table if not exists public.questions (
+  id uuid primary key default gen_random_uuid(),
+  class_id uuid not null references public.classes(id) on delete cascade,
+  subject_id uuid not null references public.subjects(id) on delete cascade,
+  chapter_id uuid not null references public.chapters(id) on delete cascade,
+  question_text text not null,
+  answer_text text not null default '',
+  options jsonb not null default '[]'::jsonb,
+  correct_option_index int null,
+  is_published boolean not null default true,
+  created_at timestamptz not null default now(),
+  updated_at timestamptz not null default now()
+);
+
 -- 7. Bookmarks (per-user private)
 create table if not exists public.bookmarks (
   id uuid primary key default gen_random_uuid(),
@@ -152,24 +167,30 @@ alter table public.subjects enable row level security;
 alter table public.chapters enable row level security;
 alter table public.notes enable row level security;
 alter table public.videos enable row level security;
+alter table public.questions enable row level security;
 alter table public.bookmarks enable row level security;
 alter table public.notifications enable row level security;
 alter table public.app_settings enable row level security;
 
 -- Profiles RLS: Admins manage all; Users read own profile only; prevent public role escalation
+drop policy if exists "profiles_select_self_or_admin" on public.profiles;
 create policy "profiles_select_self_or_admin" on public.profiles
   for select using (auth.uid() = id or public.is_admin());
 
+drop policy if exists "profiles_admin_insert" on public.profiles;
 create policy "profiles_admin_insert" on public.profiles
   for insert with check (public.is_admin());
 
+drop policy if exists "profiles_admin_update" on public.profiles;
 create policy "profiles_admin_update" on public.profiles
   for update using (public.is_admin()) with check (public.is_admin());
 
+drop policy if exists "profiles_admin_delete" on public.profiles;
 create policy "profiles_admin_delete" on public.profiles
   for delete using (public.is_admin());
 
 -- Classes RLS
+drop policy if exists "classes_read_authorized" on public.classes;
 create policy "classes_read_authorized" on public.classes
   for select using (
     public.is_admin() or (
@@ -177,10 +198,12 @@ create policy "classes_read_authorized" on public.classes
       and (public.current_student_class_id() is null or id = public.current_student_class_id())
     )
   );
+drop policy if exists "classes_admin_write" on public.classes;
 create policy "classes_admin_write" on public.classes
   for all using (public.is_admin()) with check (public.is_admin());
 
 -- Subjects RLS
+drop policy if exists "subjects_read_authorized" on public.subjects;
 create policy "subjects_read_authorized" on public.subjects
   for select using (
     public.is_admin() or (
@@ -188,10 +211,12 @@ create policy "subjects_read_authorized" on public.subjects
       and (public.current_student_class_id() is null or class_id = public.current_student_class_id())
     )
   );
+drop policy if exists "subjects_admin_write" on public.subjects;
 create policy "subjects_admin_write" on public.subjects
   for all using (public.is_admin()) with check (public.is_admin());
 
 -- Chapters RLS
+drop policy if exists "chapters_read_authorized" on public.chapters;
 create policy "chapters_read_authorized" on public.chapters
   for select using (
     public.is_admin() or (
@@ -199,10 +224,12 @@ create policy "chapters_read_authorized" on public.chapters
       and (public.current_student_class_id() is null or class_id = public.current_student_class_id())
     )
   );
+drop policy if exists "chapters_admin_write" on public.chapters;
 create policy "chapters_admin_write" on public.chapters
   for all using (public.is_admin()) with check (public.is_admin());
 
 -- Notes RLS
+drop policy if exists "notes_read_authorized" on public.notes;
 create policy "notes_read_authorized" on public.notes
   for select using (
     public.is_admin() or (
@@ -211,10 +238,12 @@ create policy "notes_read_authorized" on public.notes
       and (public.current_student_class_id() is null or class_id = public.current_student_class_id())
     )
   );
+drop policy if exists "notes_admin_write" on public.notes;
 create policy "notes_admin_write" on public.notes
   for all using (public.is_admin()) with check (public.is_admin());
 
 -- Videos RLS
+drop policy if exists "videos_read_authorized" on public.videos;
 create policy "videos_read_authorized" on public.videos
   for select using (
     public.is_admin() or (
@@ -223,14 +252,31 @@ create policy "videos_read_authorized" on public.videos
       and (public.current_student_class_id() is null or class_id = public.current_student_class_id())
     )
   );
+drop policy if exists "videos_admin_write" on public.videos;
 create policy "videos_admin_write" on public.videos
   for all using (public.is_admin()) with check (public.is_admin());
 
+-- Questions RLS
+drop policy if exists "questions_read_authorized" on public.questions;
+create policy "questions_read_authorized" on public.questions
+  for select using (
+    public.is_admin() or (
+      is_published = true
+      and exists (select 1 from public.profiles p where p.id = auth.uid() and p.is_active = true)
+      and (public.current_student_class_id() is null or class_id = public.current_student_class_id())
+    )
+  );
+drop policy if exists "questions_admin_write" on public.questions;
+create policy "questions_admin_write" on public.questions
+  for all using (public.is_admin()) with check (public.is_admin());
+
 -- Bookmarks RLS (strictly private to owner)
+drop policy if exists "bookmarks_owner_all" on public.bookmarks;
 create policy "bookmarks_owner_all" on public.bookmarks
   for all using (auth.uid() = user_id) with check (auth.uid() = user_id);
 
 -- Notifications RLS
+drop policy if exists "notifications_read_authorized" on public.notifications;
 create policy "notifications_read_authorized" on public.notifications
   for select using (
     public.is_admin() or (
@@ -239,12 +285,15 @@ create policy "notifications_read_authorized" on public.notifications
       and (target_class_id is null or target_class_id = public.current_student_class_id())
     )
   );
+drop policy if exists "notifications_admin_write" on public.notifications;
 create policy "notifications_admin_write" on public.notifications
   for all using (public.is_admin()) with check (public.is_admin());
 
 -- App Settings RLS
+drop policy if exists "app_settings_read_authenticated" on public.app_settings;
 create policy "app_settings_read_authenticated" on public.app_settings
   for select using (auth.uid() is not null);
+drop policy if exists "app_settings_admin_write" on public.app_settings;
 create policy "app_settings_admin_write" on public.app_settings
   for all using (public.is_admin()) with check (public.is_admin());
 
@@ -253,31 +302,34 @@ insert into storage.buckets (id, name, public)
 values ('study-materials', 'study-materials', false)
 on conflict (id) do nothing;
 
+drop policy if exists "storage_read_active_users" on storage.objects;
 create policy "storage_read_active_users" on storage.objects
   for select using (
     bucket_id = 'study-materials'
     and exists (select 1 from public.profiles p where p.id = auth.uid() and p.is_active = true)
   );
 
+drop policy if exists "storage_admin_insert" on storage.objects;
 create policy "storage_admin_insert" on storage.objects
   for insert with check (
     bucket_id = 'study-materials' and public.is_admin()
   );
 
+drop policy if exists "storage_admin_update" on storage.objects;
 create policy "storage_admin_update" on storage.objects
   for update using (
     bucket_id = 'study-materials' and public.is_admin()
   );
 
+drop policy if exists "storage_admin_delete" on storage.objects;
 create policy "storage_admin_delete" on storage.objects
   for delete using (
     bucket_id = 'study-materials' and public.is_admin()
   );
 
--- 10. Bootstrap your first Admin user (run after creating your Admin user in Authentication -> Users):
--- Replace 'admin@yourdomain.com' and 'Admin Name' with your Supabase Auth user's email and display name.
+-- 10. Bootstrap your first Admin user (run after creating momrooj@nextgen.local in Authentication -> Users):
 -- insert into public.profiles (id, email, full_name, role, is_active)
--- select id, email, 'Admin Name', 'admin', true
+-- select id, email, 'Momrooj', 'admin', true
 -- from auth.users
--- where email = 'admin@yourdomain.com'
+-- where email = 'momrooj@nextgen.local'
 -- on conflict (id) do update set role = 'admin', is_active = true;

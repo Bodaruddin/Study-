@@ -21,6 +21,7 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.rounded.Help
 import androidx.compose.material.icons.automirrored.rounded.Logout
 import androidx.compose.material.icons.rounded.Add
 import androidx.compose.material.icons.rounded.Analytics
@@ -475,6 +476,7 @@ fun AdminSettingsScreen(
   onOpenUploadNotes: () -> Unit,
   onOpenAddVideo: () -> Unit,
   onOpenManageContent: () -> Unit,
+  onOpenQuestions: () -> Unit,
   onOpenDatabase: () -> Unit,
   onOpenNotifications: () -> Unit,
   onOpenProfile: () -> Unit,
@@ -500,6 +502,7 @@ fun AdminSettingsScreen(
           SettingsLinkRow("Upload PDF Notes", Icons.Rounded.CloudUpload, onOpenUploadNotes)
           SettingsLinkRow("Add YouTube Video", Icons.Rounded.PlayCircle, onOpenAddVideo)
           SettingsLinkRow("Manage Content", Icons.Rounded.VideoLibrary, onOpenManageContent)
+          SettingsLinkRow("Manage Questions", Icons.AutoMirrored.Rounded.Help, onOpenQuestions)
           SettingsLinkRow("Manage Database", Icons.Rounded.Storage, onOpenDatabase)
           SettingsLinkRow("Send Notifications", Icons.Rounded.Notifications, onOpenNotifications)
           SettingsLinkRow("Admin Profile", Icons.Rounded.Person, onOpenProfile)

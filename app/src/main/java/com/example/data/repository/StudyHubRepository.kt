@@ -13,6 +13,7 @@ import com.example.data.local.NotificationEntity
 import com.example.data.local.PasswordHasher
 import com.example.data.local.PdfFileManager
 import com.example.data.local.PickedPdfFile
+import com.example.data.local.QuestionEntity
 import com.example.data.local.SessionPreferences
 import com.example.data.local.StudyHubDao
 import com.example.data.local.SubjectEntity
@@ -29,6 +30,7 @@ import com.example.data.model.DownloadedNote
 import com.example.data.model.StudyClass
 import com.example.data.model.StudyHubSnapshot
 import com.example.data.model.StudyNote
+import com.example.data.model.StudyQuestion
 import com.example.data.model.StudyVideo
 import com.example.data.model.Subject
 import com.example.data.model.UserProfile
@@ -91,6 +93,11 @@ internal object StudySnapshotFilter {
         it.isPublished &&
           (allowedClass == null || it.classId.trim().equals(allowedClass, ignoreCase = true))
       }
+    val questions =
+      snapshot.questions.filter {
+        it.isPublished &&
+          (allowedClass == null || it.classId.trim().equals(allowedClass, ignoreCase = true))
+      }
 
     val allowedNoteIds = notes.map { it.id }.toSet()
     val allowedVideoIds = videos.map { it.id }.toSet()
@@ -129,6 +136,7 @@ internal object StudySnapshotFilter {
       chapters = chapters,
       notes = notes,
       videos = videos,
+      questions = questions,
       bookmarks = bookmarks,
       downloadedNotes = downloadedNotes,
       notifications = notifications,
@@ -167,6 +175,7 @@ class StudyHubRepository(
   private val _localReadNotificationIds = MutableStateFlow<Set<String>>(emptySet())
 
   suspend fun restoreSession(): AuthSession? {
+    ensureDefaultAdminSeeded()
     val storedCfg = sessionPrefs.loadSupabaseConfig()
     if (storedCfg != null && SupabaseConfig.isValidPair(storedCfg.url, storedCfg.anonKey)) {
       SupabaseConfig.setRuntimeConfig(storedCfg.url, storedCfg.anonKey)
@@ -341,20 +350,44 @@ class StudyHubRepository(
     return Result.success(session)
   }
 
+  private suspend fun ensureDefaultAdminSeeded() {
+    if (sessionPrefs.isDefaultAdminSeeded() && dao.countAdmins() > 0) return
+    val existing = dao.findUserByName("Momrooj") ?: dao.findUserByEmail("momrooj@nextgen.local")
+    if (existing == null) {
+      val salt = PasswordHasher.generateSalt()
+      val hash = PasswordHasher.hash("123456", salt)
+      dao.upsertUser(
+        LocalUserEntity(
+          id = "admin-momrooj",
+          email = "momrooj@nextgen.local",
+          fullName = "Momrooj",
+          role = UserRole.ADMIN.raw,
+          classId = null,
+          isActive = true,
+          passwordHash = hash,
+          passwordSalt = salt,
+          createdAtMillis = System.currentTimeMillis(),
+        )
+      )
+    }
+    sessionPrefs.markDefaultAdminSeeded()
+  }
+
   suspend fun signIn(
     email: String,
     password: String,
     expectedRole: UserRole? = null,
   ): Result<AuthSession> {
-    val cleanEmail = email.trim().lowercase()
-    if (!cleanEmail.contains("@") || password.isBlank()) {
-      return Result.failure(IllegalArgumentException("Please enter a valid email and password."))
+    val cleanIdentifier = email.trim().lowercase()
+    if (cleanIdentifier.isBlank() || password.isBlank()) {
+      return Result.failure(IllegalArgumentException("Please enter your name or email and password."))
     }
     val api = remoteApi
     return if (api != null) {
-      signInSupabase(api, cleanEmail, password, expectedRole)
+      val resolvedEmail = resolveSupabaseLoginEmail(cleanIdentifier)
+      signInSupabase(api, resolvedEmail, password, expectedRole)
     } else {
-      signInLocal(cleanEmail, password, expectedRole)
+      signInLocal(cleanIdentifier, password, expectedRole)
     }
   }
 
@@ -368,7 +401,22 @@ class StudyHubRepository(
       try {
         val res = api.signInWithPassword(SupabaseConfig.anonKey, SupabasePasswordSignInRequest(email, password))
         if (!res.isSuccessful || res.body() == null) {
-          return@withContext Result.failure(IllegalStateException("Invalid email or password (${res.code()})."))
+          val rawErr = res.errorBody()?.string().orEmpty()
+          val parsedMsg =
+            runCatching {
+              val json = JSONObject(rawErr)
+              json.optString("error_description")
+                .ifBlank { json.optString("msg") }
+                .ifBlank { json.optString("message") }
+            }.getOrDefault("")
+          val userMessage =
+            when {
+              parsedMsg.contains("Email not confirmed", ignoreCase = true) ->
+                "Email not confirmed in Supabase. Disable 'Confirm email' in Supabase Auth Providers or confirm the user."
+              parsedMsg.isNotBlank() -> parsedMsg
+              else -> "Invalid name/email or password (${res.code()})."
+            }
+          return@withContext Result.failure(IllegalStateException(userMessage))
         }
         val authBody = res.body()!!
         val uid = authBody.user?.id ?: return@withContext Result.failure(IllegalStateException("User ID missing."))
@@ -398,22 +446,21 @@ class StudyHubRepository(
     }
 
   private suspend fun signInLocal(
-    email: String,
+    identifier: String,
     password: String,
     expectedRole: UserRole?,
   ): Result<AuthSession> {
-    val user = dao.findUserByEmail(email)
-      ?: return Result.failure(
-        IllegalStateException(
-          if (dao.countAdmins() == 0) {
-            "Cloud database is not connected in this app build. Tap the cloud icon to connect Supabase or ask your Admin for an updated APK."
-          } else {
-            "Account not found. Students must be created by Admin."
-          }
+    ensureDefaultAdminSeeded()
+    val user =
+      dao.findUserByEmail(identifier)
+        ?: dao.findUserByName(identifier)
+        ?: return Result.failure(
+          IllegalStateException(
+            "Account not found. Check your credentials or tap the cloud icon to connect Supabase."
+          )
         )
-      )
     if (!PasswordHasher.verify(password, user.passwordSalt, user.passwordHash)) {
-      return Result.failure(IllegalStateException("Incorrect email or password."))
+      return Result.failure(IllegalStateException("Incorrect name/email or password."))
     }
     if (!user.isActive) {
       return Result.failure(IllegalStateException("Account is suspended. Contact Admin."))
@@ -506,12 +553,13 @@ class StudyHubRepository(
             ),
           )
         }
-      combine(localContentFlow, localMetaFlow) { content, meta ->
+      combine(localContentFlow, dao.observeQuestions(), localMetaFlow) { content, questions, meta ->
         val liveUser = meta.first.second
         val effectiveClassId = if (liveUser != null) liveUser.classId else studentClassId
         val effectiveRole = liveUser?.role ?: role
         val merged =
           content.copy(
+            questions = questions.map { it.toDomain() },
             students = meta.first.first,
             bookmarks = meta.second,
             notifications = meta.third.first,
@@ -588,6 +636,13 @@ class StudyHubRepository(
         val chapters = api.getChapters(key, bearer).body().orEmpty().map { it.toDomain() }
         val notes = api.getNotes(key, bearer).body().orEmpty().map { it.toDomain() }
         val videos = api.getVideos(key, bearer).body().orEmpty().map { it.toDomain() }
+        val questions =
+          runCatching { api.getQuestions(key, bearer) }
+            .getOrNull()
+            ?.takeIf { it.isSuccessful }
+            ?.body()
+            .orEmpty()
+            .map { it.toDomain() }
         val bookmarks =
           api.getBookmarks(key, bearer, "eq.${session.user.id}").body().orEmpty().map { it.toDomain() }
         val notifications =
@@ -606,6 +661,7 @@ class StudyHubRepository(
             chapters = chapters,
             notes = notes,
             videos = videos,
+            questions = questions,
             students = students,
             bookmarks = bookmarks,
             notifications = notifications,
@@ -1109,6 +1165,94 @@ class StudyHubRepository(
     }
   }
 
+  // --- Admin: Questions ---
+  suspend fun saveQuestion(
+    existingQuestion: StudyQuestion?,
+    classId: String,
+    subjectId: String,
+    chapterId: String,
+    questionText: String,
+    answerText: String,
+    options: List<String>,
+    correctOptionIndex: Int?,
+    isPublished: Boolean,
+  ): Result<Unit> {
+    val cleanQ = questionText.trim()
+    val cleanA = answerText.trim()
+    val cleanOptions = options.map { it.trim() }.filter { it.isNotBlank() }
+    if (classId.isBlank() || subjectId.isBlank() || chapterId.isBlank() || cleanQ.isBlank()) {
+      return Result.failure(IllegalArgumentException("Select class, subject, chapter and enter a question."))
+    }
+    if (cleanOptions.isEmpty() && cleanA.isBlank()) {
+      return Result.failure(IllegalArgumentException("Enter an answer or MCQ options."))
+    }
+    val validCorrectIdx =
+      if (cleanOptions.isNotEmpty()) (correctOptionIndex ?: 0).coerceIn(0, cleanOptions.lastIndex)
+      else null
+    val id = existingQuestion?.id ?: UUID.randomUUID().toString()
+    val now = System.currentTimeMillis()
+    val api = remoteApi
+    return if (api != null) {
+      withContext(Dispatchers.IO) {
+        runCatching {
+          val payload =
+            mapOf(
+              "class_id" to classId,
+              "subject_id" to subjectId,
+              "chapter_id" to chapterId,
+              "question_text" to cleanQ,
+              "answer_text" to cleanA,
+              "options" to cleanOptions,
+              "correct_option_index" to validCorrectIdx,
+              "is_published" to isPublished,
+            )
+          val res =
+            if (existingQuestion == null) api.createQuestion(SupabaseConfig.anonKey, requireBearer(), body = payload)
+            else api.updateQuestion(SupabaseConfig.anonKey, requireBearer(), "eq.$id", body = payload)
+          if (!res.isSuccessful) {
+            error("Question save failed (${res.code()}). Run updated supabase/schema.sql if questions table is missing.")
+          }
+          refreshRemoteData()
+          Unit
+        }
+      }
+    } else {
+      runCatching {
+        dao.upsertQuestion(
+          QuestionEntity(
+            id = id,
+            classId = classId,
+            subjectId = subjectId,
+            chapterId = chapterId,
+            questionText = cleanQ,
+            answerText = cleanA,
+            optionsJson = encodeOptionsJson(cleanOptions),
+            correctOptionIndex = validCorrectIdx,
+            isPublished = isPublished,
+            createdAtMillis = existingQuestion?.createdAtMillis ?: now,
+            updatedAtMillis = now,
+          )
+        )
+      }
+    }
+  }
+
+  suspend fun deleteQuestion(questionId: String): Result<Unit> {
+    val api = remoteApi
+    return if (api != null) {
+      withContext(Dispatchers.IO) {
+        runCatching {
+          val res = api.deleteQuestion(SupabaseConfig.anonKey, requireBearer(), "eq.$questionId")
+          if (!res.isSuccessful) error("Delete failed (${res.code()})")
+          refreshRemoteData()
+          Unit
+        }
+      }
+    } else {
+      runCatching { dao.deleteQuestion(questionId) }
+    }
+  }
+
   // --- Bookmarks ---
   suspend fun toggleBookmark(userId: String, type: BookmarkItemType, itemId: String): Result<Boolean> {
     val api = remoteApi
@@ -1570,4 +1714,11 @@ class StudyHubRepository(
         Unit
       }
     }
+
+  companion object {
+    fun resolveSupabaseLoginEmail(identifier: String): String {
+      val clean = identifier.trim().lowercase()
+      return if (clean.contains("@")) clean else "${clean.replace(Regex("\\s+"), "")}@nextgen.local"
+    }
+  }
 }

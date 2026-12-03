@@ -79,6 +79,20 @@ data class StudyVideo(
   val updatedAtMillis: Long = System.currentTimeMillis(),
 )
 
+data class StudyQuestion(
+  val id: String,
+  val classId: String,
+  val subjectId: String,
+  val chapterId: String,
+  val questionText: String,
+  val answerText: String = "",
+  val options: List<String> = emptyList(),
+  val correctOptionIndex: Int? = null,
+  val isPublished: Boolean = true,
+  val createdAtMillis: Long = System.currentTimeMillis(),
+  val updatedAtMillis: Long = System.currentTimeMillis(),
+)
+
 enum class BookmarkItemType(val raw: String) {
   NOTE("note"),
   VIDEO("video");
@@ -143,6 +157,7 @@ data class StudyHubSnapshot(
   val chapters: List<Chapter> = emptyList(),
   val notes: List<StudyNote> = emptyList(),
   val videos: List<StudyVideo> = emptyList(),
+  val questions: List<StudyQuestion> = emptyList(),
   val students: List<UserProfile> = emptyList(),
   val bookmarks: List<BookmarkItem> = emptyList(),
   val notifications: List<AppNotification> = emptyList(),

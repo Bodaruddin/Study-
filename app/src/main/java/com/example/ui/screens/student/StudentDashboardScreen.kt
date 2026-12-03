@@ -22,13 +22,12 @@ import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.rounded.KeyboardArrowRight
+import androidx.compose.material.icons.automirrored.rounded.Help
 import androidx.compose.material.icons.rounded.Description
 import androidx.compose.material.icons.rounded.Download
 import androidx.compose.material.icons.rounded.DownloadDone
 import androidx.compose.material.icons.rounded.History
 import androidx.compose.material.icons.rounded.Layers
-import androidx.compose.material.icons.rounded.Person
 import androidx.compose.material.icons.rounded.PlayArrow
 import androidx.compose.material.icons.rounded.School
 import androidx.compose.material.icons.rounded.Search
@@ -114,7 +113,7 @@ fun StudentDashboardScreen(
   onMyNotesClick: () -> Unit,
   onMyVideosClick: () -> Unit,
   onMyBookmarksClick: () -> Unit,
-  onMyProfileClick: () -> Unit,
+  onQuestionsClick: () -> Unit,
   onViewAllSubjectsClick: () -> Unit,
   onSubjectClick: (Subject) -> Unit,
   onOpenNote: (StudyNote) -> Unit,
@@ -281,7 +280,6 @@ fun StudentDashboardScreen(
       ) {
         StudentShortcutTile(
           title = "My Notes",
-          subtitle = "Download PDF",
           icon = Icons.Rounded.Description,
           gradient = BlueTileGradient,
           onClick = onMyNotesClick,
@@ -289,27 +287,24 @@ fun StudentDashboardScreen(
         )
         StudentShortcutTile(
           title = "My Videos",
-          subtitle = "Watch Now",
           icon = Icons.Rounded.PlayArrow,
           gradient = GreenTileGradient,
           onClick = onMyVideosClick,
           modifier = Modifier.weight(1f).testTag("shortcut_my_videos"),
         )
         StudentShortcutTile(
-          title = "My Bookmarks",
-          subtitle = "Saved Items",
+          title = "Bookmarks",
           icon = Icons.Rounded.Star,
           gradient = OrangeTileGradient,
           onClick = onMyBookmarksClick,
           modifier = Modifier.weight(1f).testTag("shortcut_my_bookmarks"),
         )
         StudentShortcutTile(
-          title = "My Profile",
-          subtitle = "View Profile",
-          icon = Icons.Rounded.Person,
+          title = "Questions",
+          icon = Icons.AutoMirrored.Rounded.Help,
           gradient = PurpleTileGradient,
-          onClick = onMyProfileClick,
-          modifier = Modifier.weight(1f).testTag("shortcut_my_profile"),
+          onClick = onQuestionsClick,
+          modifier = Modifier.weight(1f).testTag("shortcut_questions"),
         )
       }
     }
@@ -452,7 +447,6 @@ fun StudentDashboardScreen(
 @Composable
 private fun StudentShortcutTile(
   title: String,
-  subtitle: String,
   icon: ImageVector,
   gradient: Brush,
   onClick: () -> Unit,
@@ -465,14 +459,15 @@ private fun StudentShortcutTile(
         .clip(RoundedCornerShape(18.dp))
         .background(gradient)
         .clickable(onClick = onClick)
-        .padding(horizontal = 8.dp, vertical = 11.dp),
+        .padding(horizontal = 6.dp, vertical = 14.dp),
     horizontalAlignment = Alignment.CenterHorizontally,
+    verticalArrangement = Arrangement.Center,
   ) {
     Box(
-      modifier = Modifier.size(34.dp).clip(RoundedCornerShape(10.dp)).background(PureWhite.copy(alpha = 0.22f)),
+      modifier = Modifier.size(36.dp).clip(RoundedCornerShape(10.dp)).background(PureWhite.copy(alpha = 0.22f)),
       contentAlignment = Alignment.Center,
     ) {
-      Icon(icon, contentDescription = title, tint = PureWhite, modifier = Modifier.size(20.dp))
+      Icon(icon, contentDescription = title, tint = PureWhite, modifier = Modifier.size(21.dp))
     }
     Spacer(Modifier.height(8.dp))
     Text(
@@ -483,28 +478,6 @@ private fun StudentShortcutTile(
       maxLines = 1,
       overflow = TextOverflow.Ellipsis,
     )
-    Spacer(Modifier.height(3.dp))
-    Row(verticalAlignment = Alignment.CenterVertically) {
-      Text(
-        text = subtitle,
-        style = MaterialTheme.typography.labelSmall.copy(fontSize = 9.5.sp),
-        color = PureWhite.copy(alpha = 0.9f),
-        maxLines = 1,
-        overflow = TextOverflow.Ellipsis,
-      )
-      Spacer(Modifier.width(3.dp))
-      Box(
-        modifier = Modifier.size(14.dp).clip(CircleShape).background(PureWhite),
-        contentAlignment = Alignment.Center,
-      ) {
-        Icon(
-          imageVector = Icons.AutoMirrored.Rounded.KeyboardArrowRight,
-          contentDescription = null,
-          tint = DarkNavy,
-          modifier = Modifier.size(11.dp),
-        )
-      }
-    }
   }
 }
 

@@ -116,6 +116,21 @@ data class SupabaseVideoDto(
 )
 
 @JsonClass(generateAdapter = true)
+data class SupabaseQuestionDto(
+  val id: String = "",
+  @Json(name = "class_id") val classId: String = "",
+  @Json(name = "subject_id") val subjectId: String = "",
+  @Json(name = "chapter_id") val chapterId: String = "",
+  @Json(name = "question_text") val questionText: String = "",
+  @Json(name = "answer_text") val answerText: String = "",
+  val options: List<String> = emptyList(),
+  @Json(name = "correct_option_index") val correctOptionIndex: Int? = null,
+  @Json(name = "is_published") val isPublished: Boolean = true,
+  @Json(name = "created_at") val createdAt: String? = null,
+  @Json(name = "updated_at") val updatedAt: String? = null,
+)
+
+@JsonClass(generateAdapter = true)
 data class SupabaseBookmarkDto(
   val id: String = "",
   @Json(name = "user_id") val userId: String = "",
@@ -353,6 +368,37 @@ interface SupabaseApiService {
 
   @DELETE("rest/v1/videos")
   suspend fun deleteVideo(
+    @Header("apikey") apiKey: String,
+    @Header("Authorization") bearer: String,
+    @Query("id") idFilter: String,
+  ): Response<Unit>
+
+  // Questions
+  @GET("rest/v1/questions")
+  suspend fun getQuestions(
+    @Header("apikey") apiKey: String,
+    @Header("Authorization") bearer: String,
+    @Query("order") order: String = "created_at.desc",
+  ): Response<List<SupabaseQuestionDto>>
+
+  @POST("rest/v1/questions")
+  suspend fun createQuestion(
+    @Header("apikey") apiKey: String,
+    @Header("Authorization") bearer: String,
+    @Header("Prefer") prefer: String = "return=representation",
+    @Body body: Map<String, @JvmSuppressWildcards Any?>,
+  ): Response<List<SupabaseQuestionDto>>
+
+  @PATCH("rest/v1/questions")
+  suspend fun updateQuestion(
+    @Header("apikey") apiKey: String,
+    @Header("Authorization") bearer: String,
+    @Query("id") idFilter: String,
+    @Body body: Map<String, @JvmSuppressWildcards Any?>,
+  ): Response<Unit>
+
+  @DELETE("rest/v1/questions")
+  suspend fun deleteQuestion(
     @Header("apikey") apiKey: String,
     @Header("Authorization") bearer: String,
     @Query("id") idFilter: String,

@@ -17,6 +17,7 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.rounded.Help
 import androidx.compose.material.icons.automirrored.rounded.Logout
 import androidx.compose.material.icons.rounded.Book
 import androidx.compose.material.icons.rounded.Build
@@ -78,6 +79,7 @@ import com.example.ui.screens.admin.AddVideoScreen
 import com.example.ui.screens.admin.AdminAnalyticsScreen
 import com.example.ui.screens.admin.AdminDashboardScreen
 import com.example.ui.screens.admin.AdminDatabaseScreen
+import com.example.ui.screens.admin.AdminQuestionsScreen
 import com.example.ui.screens.admin.AdminSettingsScreen
 import com.example.ui.screens.admin.ChapterManagementScreen
 import com.example.ui.screens.admin.ClassManagementScreen
@@ -97,6 +99,7 @@ import com.example.ui.screens.student.SearchScreen
 import com.example.ui.screens.student.StudentDashboardScreen
 import com.example.ui.screens.student.StudentMoreScreen
 import com.example.ui.screens.student.StudentNotesScreen
+import com.example.ui.screens.student.StudentQuestionsScreen
 import com.example.ui.screens.student.StudentVideosScreen
 import com.example.ui.screens.student.SubjectDetailScreen
 import com.example.ui.screens.student.VideoPlayerScreen
@@ -118,6 +121,7 @@ private sealed interface AdminSubRoute {
   data class UploadNote(val editNote: StudyNote? = null) : AdminSubRoute
   data class AddVideo(val editVideo: StudyVideo? = null) : AdminSubRoute
   data class ManageContent(val initialTab: Int = 0) : AdminSubRoute
+  data object Questions : AdminSubRoute
   data object Database : AdminSubRoute
   data object Notifications : AdminSubRoute
   data object Profile : AdminSubRoute
@@ -132,6 +136,7 @@ private sealed interface StudentSubRoute {
   data class VideoPlayer(val video: StudyVideo) : StudentSubRoute
   data object Bookmarks : StudentSubRoute
   data object DownloadedNotes : StudentSubRoute
+  data object Questions : StudentSubRoute
   data class Search(val initialQuery: String = "") : StudentSubRoute
   data object Notifications : StudentSubRoute
   data object Profile : StudentSubRoute
@@ -166,17 +171,8 @@ fun StudyHubApp(viewModel: StudyHubViewModel = viewModel(factory = StudyHubViewM
         is AuthUiState.Unauthenticated -> {
           AuthScreen(
             authState = currentAuth,
-            hasRuntimeSupabaseOverride = viewModel.hasRuntimeSupabaseOverride,
-            currentEndpointUrl = viewModel.currentEndpointUrl,
             onSignIn = { email, password -> viewModel.signIn(email, password, null) },
-            onClaimInitialAdmin = { name, email, password ->
-              viewModel.claimInitialAdmin(name, email, password)
-            },
             onClearError = { viewModel.clearAuthError() },
-            onConnectSupabase = { url, key, onResult ->
-              viewModel.connectSupabaseDatabase(url, key, onResult)
-            },
-            onDisconnectSupabase = { viewModel.disconnectSupabaseDatabase() },
           )
         }
 
@@ -311,6 +307,16 @@ private fun AdminPanelHost(
         onDeleteVideo = { viewModel.deleteVideo(it) },
       )
     }
+    is AdminSubRoute.Questions -> {
+      AdminQuestionsScreen(
+        uiState = uiState,
+        onBack = { subRoute = AdminSubRoute.None },
+        onSaveQuestion = { existing, clsId, subId, chId, qText, aText, opts, correctIdx, pub, done ->
+          viewModel.saveQuestion(existing, clsId, subId, chId, qText, aText, opts, correctIdx, pub, done)
+        },
+        onDeleteQuestion = { viewModel.deleteQuestion(it) },
+      )
+    }
     is AdminSubRoute.Database -> {
       AdminDatabaseScreen(
         uiState = uiState,
@@ -401,6 +407,10 @@ private fun AdminPanelHost(
             AdminDrawerItem("Manage Content", Icons.Rounded.Settings, false) {
               scope.launch { drawerState.close() }
               subRoute = AdminSubRoute.ManageContent()
+            }
+            AdminDrawerItem("Manage Questions", Icons.AutoMirrored.Rounded.Help, false) {
+              scope.launch { drawerState.close() }
+              subRoute = AdminSubRoute.Questions
             }
             AdminDrawerItem("Manage Database", Icons.Rounded.Storage, false) {
               scope.launch { drawerState.close() }
@@ -496,6 +506,7 @@ private fun AdminPanelHost(
                       onOpenUploadNotes = { subRoute = AdminSubRoute.UploadNote() },
                       onOpenAddVideo = { subRoute = AdminSubRoute.AddVideo() },
                       onOpenManageContent = { subRoute = AdminSubRoute.ManageContent() },
+                      onOpenQuestions = { subRoute = AdminSubRoute.Questions },
                       onOpenDatabase = { subRoute = AdminSubRoute.Database },
                       onOpenNotifications = { subRoute = AdminSubRoute.Notifications },
                       onOpenProfile = { subRoute = AdminSubRoute.Profile },
@@ -664,6 +675,12 @@ private fun StudentPanelHost(
         onRemoveDownload = { viewModel.removeDownloadedNote(it) },
       )
     }
+    is StudentSubRoute.Questions -> {
+      StudentQuestionsScreen(
+        uiState = uiState,
+        onBack = { subRoute = StudentSubRoute.None },
+      )
+    }
     is StudentSubRoute.Search -> {
       SearchScreen(
         initialQuery = route.initialQuery,
@@ -729,7 +746,7 @@ private fun StudentPanelHost(
                     onMyNotesClick = { selectedTab = StudentNavTab.NOTES },
                     onMyVideosClick = { selectedTab = StudentNavTab.VIDEOS },
                     onMyBookmarksClick = { subRoute = StudentSubRoute.Bookmarks },
-                    onMyProfileClick = { subRoute = StudentSubRoute.Profile },
+                    onQuestionsClick = { subRoute = StudentSubRoute.Questions },
                     onViewAllSubjectsClick = { subRoute = StudentSubRoute.BrowseCurriculum },
                     onSubjectClick = { sub -> subRoute = StudentSubRoute.SubjectDetail(sub) },
                     onOpenNote = { subRoute = StudentSubRoute.PdfViewer(it) },

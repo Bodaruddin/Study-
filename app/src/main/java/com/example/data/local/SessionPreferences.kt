@@ -3,6 +3,7 @@ package com.example.data.local
 import android.content.Context
 import android.net.Uri
 import android.provider.OpenableColumns
+import androidx.datastore.preferences.core.booleanPreferencesKey
 import androidx.datastore.preferences.core.edit
 import androidx.datastore.preferences.core.stringPreferencesKey
 import androidx.datastore.preferences.preferencesDataStore
@@ -40,6 +41,7 @@ class SessionPreferences(private val context: Context) {
   private object BackendKeys {
     val SUPABASE_URL = stringPreferencesKey("supabase_url")
     val SUPABASE_ANON_KEY = stringPreferencesKey("supabase_anon_key")
+    val DEFAULT_ADMIN_SEEDED = booleanPreferencesKey("default_admin_seeded")
   }
 
   suspend fun saveSession(session: AuthSession) {
@@ -99,7 +101,19 @@ class SessionPreferences(private val context: Context) {
   }
 
   suspend fun clearSupabaseConfig() {
-    context.backendConfigDataStore.edit { it.clear() }
+    context.backendConfigDataStore.edit { prefs ->
+      prefs.remove(BackendKeys.SUPABASE_URL)
+      prefs.remove(BackendKeys.SUPABASE_ANON_KEY)
+    }
+  }
+
+  suspend fun isDefaultAdminSeeded(): Boolean =
+    context.backendConfigDataStore.data.first()[BackendKeys.DEFAULT_ADMIN_SEEDED] == true
+
+  suspend fun markDefaultAdminSeeded() {
+    context.backendConfigDataStore.edit { prefs ->
+      prefs[BackendKeys.DEFAULT_ADMIN_SEEDED] = true
+    }
   }
 }
 
