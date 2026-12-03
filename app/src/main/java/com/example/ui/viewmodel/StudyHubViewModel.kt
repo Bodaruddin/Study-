@@ -11,6 +11,7 @@ import com.example.data.local.PickedPdfFile
 import com.example.data.model.AppSettings
 import com.example.data.model.AuthSession
 import com.example.data.model.BookmarkItemType
+import com.example.data.model.DatabaseDiagnosticReport
 import com.example.data.model.StudyHubSnapshot
 import com.example.data.model.StudyNote
 import com.example.data.model.StudyVideo
@@ -40,6 +41,7 @@ data class StudyHubUiState(
   val isLoading: Boolean = true,
   val isBusy: Boolean = false,
   val snapshot: StudyHubSnapshot = StudyHubSnapshot(),
+  val diagnosticReport: DatabaseDiagnosticReport? = null,
   val errorMessage: String? = null,
   val toastMessage: String? = null,
   val downloadingNoteIds: Set<String> = emptySet(),
@@ -350,6 +352,69 @@ class StudyHubViewModel(private val repository: StudyHubRepository) : ViewModel(
       repository.removeDownloadedNote(noteId)
       _uiState.update { it.copy(toastMessage = "Removed offline download") }
     }
+  }
+
+  fun runDatabaseDiagnostics() {
+    viewModelScope.launch {
+      _uiState.update { it.copy(isBusy = true) }
+      val report = repository.runDatabaseDiagnostics(_uiState.value.snapshot)
+      _uiState.update {
+        it.copy(
+          isBusy = false,
+          diagnosticReport = report,
+          toastMessage =
+            if (report.checks.all { c -> c.isHealthy }) "All ${report.checks.size} database tables verified"
+            else "Some database checks reported issues",
+        )
+      }
+    }
+  }
+
+  fun exportDatabaseBackup(uri: Uri) {
+    viewModelScope.launch {
+      _uiState.update { it.copy(isBusy = true) }
+      val json = repository.buildDatabaseBackupJson(_uiState.value.snapshot)
+      val res = repository.writeBackupToUri(uri, json)
+      _uiState.update {
+        it.copy(
+          isBusy = false,
+          toastMessage = res.fold(
+            onSuccess = { "Database JSON backup exported" },
+            onFailure = { err -> err.localizedMessage ?: "Export failed" },
+          ),
+        )
+      }
+    }
+  }
+
+  fun clearPdfViewCache() {
+    viewModelScope.launch {
+      val freed = repository.clearPdfViewCache()
+      val report = repository.runDatabaseDiagnostics(_uiState.value.snapshot)
+      _uiState.update {
+        it.copy(
+          diagnosticReport = report,
+          toastMessage = "Cleared cached PDF views (${com.example.data.repository.formatFileSize(freed)} freed)",
+        )
+      }
+    }
+  }
+
+  fun clearAllDownloadedNotes() {
+    viewModelScope.launch {
+      val count = repository.clearAllDownloadedNotes(_uiState.value.snapshot.downloadedNotes)
+      val report = repository.runDatabaseDiagnostics(_uiState.value.snapshot)
+      _uiState.update {
+        it.copy(
+          diagnosticReport = report,
+          toastMessage = "Cleared $count offline PDF download(s)",
+        )
+      }
+    }
+  }
+
+  fun showToast(message: String) {
+    _uiState.update { it.copy(toastMessage = message) }
   }
 
   private fun runMutation(

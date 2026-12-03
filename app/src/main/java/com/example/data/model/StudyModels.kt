@@ -149,3 +149,19 @@ data class StudyHubSnapshot(
   val downloadedNotes: List<DownloadedNote> = emptyList(),
   val settings: AppSettings = AppSettings(),
 )
+
+data class DatabaseTableCheck(
+  val tableName: String,
+  val isHealthy: Boolean,
+  val rowCount: Int,
+  val statusMessage: String,
+)
+
+data class DatabaseDiagnosticReport(
+  val isCloudMode: Boolean,
+  val endpointLabel: String,
+  val checks: List<DatabaseTableCheck>,
+  val viewCacheBytes: Long,
+  val downloadsBytes: Long,
+  val checkedAtMillis: Long = System.currentTimeMillis(),
+)

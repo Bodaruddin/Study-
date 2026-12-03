@@ -123,6 +123,7 @@ fun AdminDashboardScreen(
   onNavigateStudents: () -> Unit,
   onNavigateSubjects: () -> Unit,
   onNavigateSettings: () -> Unit,
+  onOpenDatabase: () -> Unit,
   onEditNote: (StudyNote) -> Unit,
   onDeleteNote: (StudyNote) -> Unit,
   onEditVideo: (StudyVideo) -> Unit,
@@ -403,6 +404,10 @@ fun AdminDashboardScreen(
     AppStatusDetailsDialog(
       snapshot = snapshot,
       isSupabaseConfigured = isSupabaseConfigured,
+      onOpenDatabase = {
+        showStatusDialog = false
+        onOpenDatabase()
+      },
       onOpenSettings = {
         showStatusDialog = false
         onNavigateSettings()
@@ -650,6 +655,7 @@ private fun RecentUploadRow(
 private fun AppStatusDetailsDialog(
   snapshot: StudyHubSnapshot,
   isSupabaseConfigured: Boolean,
+  onOpenDatabase: () -> Unit,
   onOpenSettings: () -> Unit,
   onDismiss: () -> Unit,
 ) {
@@ -665,6 +671,8 @@ private fun AppStatusDetailsDialog(
         Text("Classes: ${snapshot.classes.size} • Chapters: ${snapshot.chapters.size}", style = MaterialTheme.typography.bodyMedium)
         Text("Downloads Allowed: ${if (snapshot.settings.allowDownloads) "Enabled" else "Disabled"}", style = MaterialTheme.typography.bodyMedium)
         Text("Maintenance Mode: ${if (snapshot.settings.maintenanceMode) "ON" else "OFF"}", style = MaterialTheme.typography.bodyMedium)
+        Spacer(Modifier.height(4.dp))
+        TextButton(onClick = onOpenDatabase) { Text("Open Manage Database") }
       }
     },
     confirmButton = {

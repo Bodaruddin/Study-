@@ -29,6 +29,7 @@ import androidx.compose.material.icons.rounded.Notifications
 import androidx.compose.material.icons.rounded.Person
 import androidx.compose.material.icons.rounded.PlayCircle
 import androidx.compose.material.icons.rounded.Settings
+import androidx.compose.material.icons.rounded.Storage
 import androidx.compose.material3.DrawerValue
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
@@ -76,6 +77,7 @@ import com.example.ui.components.StudyHubPastelBackground
 import com.example.ui.screens.admin.AddVideoScreen
 import com.example.ui.screens.admin.AdminAnalyticsScreen
 import com.example.ui.screens.admin.AdminDashboardScreen
+import com.example.ui.screens.admin.AdminDatabaseScreen
 import com.example.ui.screens.admin.AdminSettingsScreen
 import com.example.ui.screens.admin.ChapterManagementScreen
 import com.example.ui.screens.admin.ClassManagementScreen
@@ -116,6 +118,7 @@ private sealed interface AdminSubRoute {
   data class UploadNote(val editNote: StudyNote? = null) : AdminSubRoute
   data class AddVideo(val editVideo: StudyVideo? = null) : AdminSubRoute
   data class ManageContent(val initialTab: Int = 0) : AdminSubRoute
+  data object Database : AdminSubRoute
   data object Notifications : AdminSubRoute
   data object Profile : AdminSubRoute
 }
@@ -297,6 +300,27 @@ private fun AdminPanelHost(
         onDeleteVideo = { viewModel.deleteVideo(it) },
       )
     }
+    is AdminSubRoute.Database -> {
+      AdminDatabaseScreen(
+        uiState = uiState,
+        isSupabaseConfigured = viewModel.isSupabaseConfigured,
+        onBack = { subRoute = AdminSubRoute.None },
+        onSyncNow = { viewModel.refreshData() },
+        onRunDiagnostics = { viewModel.runDatabaseDiagnostics() },
+        onExportBackup = { uri -> viewModel.exportDatabaseBackup(uri) },
+        onClearViewCache = { viewModel.clearPdfViewCache() },
+        onClearAllDownloads = { viewModel.clearAllDownloadedNotes() },
+        onDeleteClass = { viewModel.deleteClass(it) },
+        onDeleteSubject = { viewModel.deleteSubject(it) },
+        onDeleteChapter = { viewModel.deleteChapter(it) },
+        onDeleteNote = { viewModel.deleteNote(it) },
+        onDeleteVideo = { viewModel.deleteVideo(it) },
+        onDeleteStudent = { viewModel.deleteStudent(it) },
+        onDeleteNotification = { viewModel.deleteNotification(it) },
+        onDeleteDownload = { viewModel.removeDownloadedNote(it) },
+        onShowToast = { viewModel.showToast(it) },
+      )
+    }
     is AdminSubRoute.Notifications -> {
       NotificationsScreen(
         uiState = uiState,
@@ -361,6 +385,10 @@ private fun AdminPanelHost(
               scope.launch { drawerState.close() }
               subRoute = AdminSubRoute.ManageContent()
             }
+            AdminDrawerItem("Manage Database", Icons.Rounded.Storage, false) {
+              scope.launch { drawerState.close() }
+              subRoute = AdminSubRoute.Database
+            }
             AdminDrawerItem("Student Management", Icons.Rounded.Group, selectedTab == AdminNavTab.STUDENTS) {
               selectedTab = AdminNavTab.STUDENTS
               scope.launch { drawerState.close() }
@@ -423,6 +451,7 @@ private fun AdminPanelHost(
                       onNavigateStudents = { selectedTab = AdminNavTab.STUDENTS },
                       onNavigateSubjects = { subRoute = AdminSubRoute.Subjects },
                       onNavigateSettings = { selectedTab = AdminNavTab.SETTINGS },
+                      onOpenDatabase = { subRoute = AdminSubRoute.Database },
                       onEditNote = { subRoute = AdminSubRoute.UploadNote(editNote = it) },
                       onDeleteNote = { viewModel.deleteNote(it) },
                       onEditVideo = { subRoute = AdminSubRoute.AddVideo(editVideo = it) },
@@ -450,6 +479,7 @@ private fun AdminPanelHost(
                       onOpenUploadNotes = { subRoute = AdminSubRoute.UploadNote() },
                       onOpenAddVideo = { subRoute = AdminSubRoute.AddVideo() },
                       onOpenManageContent = { subRoute = AdminSubRoute.ManageContent() },
+                      onOpenDatabase = { subRoute = AdminSubRoute.Database },
                       onOpenNotifications = { subRoute = AdminSubRoute.Notifications },
                       onOpenProfile = { subRoute = AdminSubRoute.Profile },
                       onSignOut = { viewModel.signOut() },

@@ -23,6 +23,8 @@ import com.example.data.model.AuthSession
 import com.example.data.model.BookmarkItem
 import com.example.data.model.BookmarkItemType
 import com.example.data.model.Chapter
+import com.example.data.model.DatabaseDiagnosticReport
+import com.example.data.model.DatabaseTableCheck
 import com.example.data.model.DownloadedNote
 import com.example.data.model.StudyClass
 import com.example.data.model.StudyHubSnapshot
@@ -39,6 +41,8 @@ import com.example.data.remote.SupabaseRefreshTokenRequest
 import com.example.data.remote.YouTubeHelper
 import java.io.File
 import java.util.UUID
+import org.json.JSONArray
+import org.json.JSONObject
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -1090,4 +1094,228 @@ class StudyHubRepository(
       dao.deleteDownloadedNote(noteId)
     }
   }
+
+  suspend fun clearPdfViewCache(): Long =
+    withContext(Dispatchers.IO) {
+      var freed = 0L
+      context.cacheDir
+        .listFiles()
+        ?.filter { it.isFile && it.name.startsWith("view_") && it.name.endsWith(".pdf") }
+        ?.forEach { file ->
+          freed += file.length()
+          file.delete()
+        }
+      freed
+    }
+
+  suspend fun clearAllDownloadedNotes(downloaded: List<DownloadedNote>): Int =
+    withContext(Dispatchers.IO) {
+      var count = 0
+      downloaded.forEach { item ->
+        pdfManager.deleteLocalFile(item.localFilePath)
+        dao.deleteDownloadedNote(item.noteId)
+        count++
+      }
+      count
+    }
+
+  suspend fun runDatabaseDiagnostics(snapshot: StudyHubSnapshot): DatabaseDiagnosticReport =
+    withContext(Dispatchers.IO) {
+      val viewCacheBytes =
+        context.cacheDir
+          .listFiles()
+          ?.filter { it.isFile && it.name.startsWith("view_") && it.name.endsWith(".pdf") }
+          ?.sumOf { it.length() } ?: 0L
+      val downloadsBytes = snapshot.downloadedNotes.sumOf { it.fileSizeBytes }
+
+      if (_isRemoteMode && supabaseApi != null) {
+        val key = SupabaseConfig.anonKey
+        val bearer = requireBearer()
+        suspend fun checkTable(
+          name: String,
+          call: suspend () -> retrofit2.Response<out List<Any>>,
+        ): DatabaseTableCheck =
+          try {
+            val res = call()
+            if (res.isSuccessful) {
+              val rows = res.body()?.size ?: 0
+              DatabaseTableCheck(name, true, rows, "Connected ($rows rows)")
+            } else {
+              DatabaseTableCheck(name, false, 0, "HTTP ${res.code()} (${res.message()})")
+            }
+          } catch (e: Exception) {
+            DatabaseTableCheck(name, false, 0, e.localizedMessage ?: "Connection failed")
+          }
+
+        val checks =
+          listOf(
+            checkTable("profiles") { supabaseApi.getProfiles(key, bearer) },
+            checkTable("classes") { supabaseApi.getClasses(key, bearer) },
+            checkTable("subjects") { supabaseApi.getSubjects(key, bearer) },
+            checkTable("chapters") { supabaseApi.getChapters(key, bearer) },
+            checkTable("notes") { supabaseApi.getNotes(key, bearer) },
+            checkTable("videos") { supabaseApi.getVideos(key, bearer) },
+            checkTable("notifications") { supabaseApi.getNotifications(key, bearer) },
+            checkTable("app_settings") { supabaseApi.getAppSettings(key, bearer) },
+          )
+        DatabaseDiagnosticReport(
+          isCloudMode = true,
+          endpointLabel = SupabaseConfig.url,
+          checks = checks,
+          viewCacheBytes = viewCacheBytes,
+          downloadsBytes = downloadsBytes,
+        )
+      } else {
+        val checks =
+          listOf(
+            DatabaseTableCheck("local_users (students)", true, snapshot.students.size, "SQLite Ready"),
+            DatabaseTableCheck("classes", true, snapshot.classes.size, "SQLite Ready"),
+            DatabaseTableCheck("subjects", true, snapshot.subjects.size, "SQLite Ready"),
+            DatabaseTableCheck("chapters", true, snapshot.chapters.size, "SQLite Ready"),
+            DatabaseTableCheck("notes", true, snapshot.notes.size, "SQLite Ready"),
+            DatabaseTableCheck("videos", true, snapshot.videos.size, "SQLite Ready"),
+            DatabaseTableCheck("notifications", true, snapshot.notifications.size, "SQLite Ready"),
+            DatabaseTableCheck("downloaded_notes", true, snapshot.downloadedNotes.size, "SQLite Ready"),
+          )
+        DatabaseDiagnosticReport(
+          isCloudMode = false,
+          endpointLabel = "Local Room SQLite (studyhub.db)",
+          checks = checks,
+          viewCacheBytes = viewCacheBytes,
+          downloadsBytes = downloadsBytes,
+        )
+      }
+    }
+
+  fun buildDatabaseBackupJson(snapshot: StudyHubSnapshot): String {
+    val root = JSONObject()
+    root.put("exportedAtMillis", System.currentTimeMillis())
+    root.put("backendMode", if (_isRemoteMode) "supabase" else "sqlite")
+
+    root.put(
+      "classes",
+      JSONArray().apply {
+        snapshot.classes.forEach { c ->
+          put(
+            JSONObject()
+              .put("id", c.id)
+              .put("name", c.name)
+              .put("description", c.description)
+              .put("sortOrder", c.sortOrder)
+          )
+        }
+      },
+    )
+    root.put(
+      "subjects",
+      JSONArray().apply {
+        snapshot.subjects.forEach { s ->
+          put(
+            JSONObject()
+              .put("id", s.id)
+              .put("classId", s.classId)
+              .put("name", s.name)
+              .put("iconKey", s.iconKey)
+              .put("colorKey", s.colorKey)
+              .put("description", s.description)
+          )
+        }
+      },
+    )
+    root.put(
+      "chapters",
+      JSONArray().apply {
+        snapshot.chapters.forEach { ch ->
+          put(
+            JSONObject()
+              .put("id", ch.id)
+              .put("classId", ch.classId)
+              .put("subjectId", ch.subjectId)
+              .put("title", ch.title)
+              .put("chapterNumber", ch.chapterNumber)
+              .put("description", ch.description)
+          )
+        }
+      },
+    )
+    root.put(
+      "notes",
+      JSONArray().apply {
+        snapshot.notes.forEach { n ->
+          put(
+            JSONObject()
+              .put("id", n.id)
+              .put("classId", n.classId)
+              .put("subjectId", n.subjectId)
+              .put("chapterId", n.chapterId)
+              .put("title", n.title)
+              .put("description", n.description)
+              .put("fileSizeBytes", n.fileSizeBytes)
+              .put("isPublished", n.isPublished)
+          )
+        }
+      },
+    )
+    root.put(
+      "videos",
+      JSONArray().apply {
+        snapshot.videos.forEach { v ->
+          put(
+            JSONObject()
+              .put("id", v.id)
+              .put("classId", v.classId)
+              .put("subjectId", v.subjectId)
+              .put("chapterId", v.chapterId)
+              .put("title", v.title)
+              .put("youtubeUrl", v.youtubeUrl)
+              .put("youtubeVideoId", v.youtubeVideoId)
+              .put("durationText", v.durationText)
+              .put("isPublished", v.isPublished)
+          )
+        }
+      },
+    )
+    root.put(
+      "students",
+      JSONArray().apply {
+        snapshot.students.forEach { st ->
+          put(
+            JSONObject()
+              .put("id", st.id)
+              .put("fullName", st.fullName)
+              .put("email", st.email)
+              .put("classId", st.classId)
+              .put("isActive", st.isActive)
+          )
+        }
+      },
+    )
+    root.put(
+      "notifications",
+      JSONArray().apply {
+        snapshot.notifications.forEach { n ->
+          put(
+            JSONObject()
+              .put("id", n.id)
+              .put("title", n.title)
+              .put("message", n.message)
+              .put("targetRole", n.targetRole)
+              .put("targetClassId", n.targetClassId)
+          )
+        }
+      },
+    )
+    return root.toString(2)
+  }
+
+  suspend fun writeBackupToUri(uri: Uri, jsonText: String): Result<Unit> =
+    withContext(Dispatchers.IO) {
+      runCatching {
+        context.contentResolver.openOutputStream(uri)?.use { stream ->
+          stream.write(jsonText.toByteArray(Charsets.UTF_8))
+          stream.flush()
+        } ?: error("Could not open destination file.")
+        Unit
+      }
+    }
 }

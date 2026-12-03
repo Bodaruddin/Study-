@@ -36,6 +36,7 @@ import androidx.compose.material.icons.rounded.Person
 import androidx.compose.material.icons.rounded.PlayCircle
 import androidx.compose.material.icons.rounded.Search
 import androidx.compose.material.icons.rounded.Settings
+import androidx.compose.material.icons.rounded.Storage
 import androidx.compose.material.icons.rounded.VideoLibrary
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
@@ -461,6 +462,7 @@ fun AdminSettingsScreen(
   onOpenUploadNotes: () -> Unit,
   onOpenAddVideo: () -> Unit,
   onOpenManageContent: () -> Unit,
+  onOpenDatabase: () -> Unit,
   onOpenNotifications: () -> Unit,
   onOpenProfile: () -> Unit,
   onSignOut: () -> Unit,
@@ -485,6 +487,7 @@ fun AdminSettingsScreen(
           SettingsLinkRow("Upload PDF Notes", Icons.Rounded.CloudUpload, onOpenUploadNotes)
           SettingsLinkRow("Add YouTube Video", Icons.Rounded.PlayCircle, onOpenAddVideo)
           SettingsLinkRow("Manage Content", Icons.Rounded.VideoLibrary, onOpenManageContent)
+          SettingsLinkRow("Manage Database", Icons.Rounded.Storage, onOpenDatabase)
           SettingsLinkRow("Send Notifications", Icons.Rounded.Notifications, onOpenNotifications)
           SettingsLinkRow("Admin Profile", Icons.Rounded.Person, onOpenProfile)
         }
