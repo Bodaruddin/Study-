@@ -1,0 +1,16 @@
+<resources>
+    <string name="app_name">Study Hub</string>
+    <string name="brand_study">Study</string>
+    <string name="brand_hub">Hub</string>
+    <string name="admin_panel_badge">Admin Panel</string>
+    <string name="student_tagline">Learn • Practice • Grow</string>
+    <string name="no_public_registration_notice">Student accounts are created and authorized by your Administrator.</string>
+    <string name="nav_dashboard">Dashboard</string>
+    <string name="nav_students">Students</string>
+    <string name="nav_analytics">Analytics</string>
+    <string name="nav_settings">Settings</string>
+    <string name="nav_home">Home</string>
+    <string name="nav_notes">Notes</string>
+    <string name="nav_videos">Videos</string>
+    <string name="nav_more">More</string>
+</resources>

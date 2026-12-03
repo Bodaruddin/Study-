@@ -1,0 +1,283 @@
+-- Study Hub Supabase PostgreSQL Schema, RLS Policies & Storage Bucket
+-- Run this in your Supabase SQL Editor before connecting the Android app.
+-- NEVER embed your Supabase service_role key in the Android APK; use SUPABASE_URL + SUPABASE_ANON_KEY in AI Studio Secrets.
+
+create extension if not exists "pgcrypto";
+
+-- 1. Profiles (Role-Based Access: admin | student)
+create table if not exists public.profiles (
+  id uuid primary key references auth.users(id) on delete cascade,
+  email text not null unique,
+  full_name text not null,
+  role text not null check (role in ('admin', 'student')) default 'student',
+  class_id uuid null,
+  is_active boolean not null default true,
+  created_at timestamptz not null default now()
+);
+
+-- Helper: verify active Admin role without recursive RLS traps
+create or replace function public.is_admin()
+returns boolean
+language sql
+security definer
+stable
+as $$
+  select exists (
+    select 1 from public.profiles
+    where id = auth.uid()
+      and role = 'admin'
+      and is_active = true
+  );
+$$;
+
+create or replace function public.current_student_class_id()
+returns uuid
+language sql
+security definer
+stable
+as $$
+  select class_id from public.profiles
+  where id = auth.uid()
+    and is_active = true
+  limit 1;
+$$;
+
+-- 2. Classes
+create table if not exists public.classes (
+  id uuid primary key default gen_random_uuid(),
+  name text not null,
+  description text not null default '',
+  sort_order int not null default 0,
+  created_at timestamptz not null default now()
+);
+
+-- Add FK on profiles.class_id now that classes exists
+alter table public.profiles
+  drop constraint if exists profiles_class_id_fkey;
+alter table public.profiles
+  add constraint profiles_class_id_fkey
+  foreign key (class_id) references public.classes(id) on delete set null;
+
+-- 3. Subjects
+create table if not exists public.subjects (
+  id uuid primary key default gen_random_uuid(),
+  class_id uuid not null references public.classes(id) on delete cascade,
+  name text not null,
+  icon_key text not null default 'book',
+  color_key text not null default 'blue',
+  description text not null default '',
+  created_at timestamptz not null default now()
+);
+
+-- 4. Chapters
+create table if not exists public.chapters (
+  id uuid primary key default gen_random_uuid(),
+  class_id uuid not null references public.classes(id) on delete cascade,
+  subject_id uuid not null references public.subjects(id) on delete cascade,
+  title text not null,
+  chapter_number int not null default 1,
+  description text not null default '',
+  created_at timestamptz not null default now()
+);
+
+-- 5. PDF Notes
+create table if not exists public.notes (
+  id uuid primary key default gen_random_uuid(),
+  class_id uuid not null references public.classes(id) on delete cascade,
+  subject_id uuid not null references public.subjects(id) on delete cascade,
+  chapter_id uuid not null references public.chapters(id) on delete cascade,
+  title text not null,
+  description text not null default '',
+  pdf_url text not null,
+  storage_path text not null default '',
+  file_size_bytes bigint not null default 0,
+  is_published boolean not null default true,
+  created_at timestamptz not null default now(),
+  updated_at timestamptz not null default now()
+);
+
+-- 6. YouTube Videos
+create table if not exists public.videos (
+  id uuid primary key default gen_random_uuid(),
+  class_id uuid not null references public.classes(id) on delete cascade,
+  subject_id uuid not null references public.subjects(id) on delete cascade,
+  chapter_id uuid not null references public.chapters(id) on delete cascade,
+  title text not null,
+  description text not null default '',
+  youtube_url text not null,
+  youtube_video_id text not null,
+  thumbnail_url text not null,
+  duration_text text not null default '',
+  is_published boolean not null default true,
+  created_at timestamptz not null default now(),
+  updated_at timestamptz not null default now()
+);
+
+-- 7. Bookmarks (per-user private)
+create table if not exists public.bookmarks (
+  id uuid primary key default gen_random_uuid(),
+  user_id uuid not null references public.profiles(id) on delete cascade default auth.uid(),
+  item_type text not null check (item_type in ('note', 'video')),
+  item_id uuid not null,
+  created_at timestamptz not null default now(),
+  unique (user_id, item_type, item_id)
+);
+
+-- 8. Notifications
+create table if not exists public.notifications (
+  id uuid primary key default gen_random_uuid(),
+  title text not null,
+  message text not null,
+  target_role text not null check (target_role in ('all', 'student', 'admin')) default 'student',
+  target_class_id uuid null references public.classes(id) on delete set null,
+  created_at timestamptz not null default now()
+);
+
+-- 9. App Settings (Singleton row id = 1)
+create table if not exists public.app_settings (
+  id int primary key default 1 check (id = 1),
+  app_status text not null default 'All Systems Working',
+  maintenance_mode boolean not null default false,
+  allow_downloads boolean not null default true,
+  welcome_banner_text text not null default 'Keep Learning and Achieve More...',
+  updated_at timestamptz not null default now()
+);
+
+insert into public.app_settings (id) values (1) on conflict (id) do nothing;
+
+-- Enable Row Level Security on ALL tables
+alter table public.profiles enable row level security;
+alter table public.classes enable row level security;
+alter table public.subjects enable row level security;
+alter table public.chapters enable row level security;
+alter table public.notes enable row level security;
+alter table public.videos enable row level security;
+alter table public.bookmarks enable row level security;
+alter table public.notifications enable row level security;
+alter table public.app_settings enable row level security;
+
+-- Profiles RLS: Admins manage all; Users read own profile only; prevent public role escalation
+create policy "profiles_select_self_or_admin" on public.profiles
+  for select using (auth.uid() = id or public.is_admin());
+
+create policy "profiles_admin_insert" on public.profiles
+  for insert with check (public.is_admin());
+
+create policy "profiles_admin_update" on public.profiles
+  for update using (public.is_admin()) with check (public.is_admin());
+
+create policy "profiles_admin_delete" on public.profiles
+  for delete using (public.is_admin());
+
+-- Classes RLS
+create policy "classes_read_authorized" on public.classes
+  for select using (
+    public.is_admin() or (
+      exists (select 1 from public.profiles p where p.id = auth.uid() and p.is_active = true)
+      and (public.current_student_class_id() is null or id = public.current_student_class_id())
+    )
+  );
+create policy "classes_admin_write" on public.classes
+  for all using (public.is_admin()) with check (public.is_admin());
+
+-- Subjects RLS
+create policy "subjects_read_authorized" on public.subjects
+  for select using (
+    public.is_admin() or (
+      exists (select 1 from public.profiles p where p.id = auth.uid() and p.is_active = true)
+      and (public.current_student_class_id() is null or class_id = public.current_student_class_id())
+    )
+  );
+create policy "subjects_admin_write" on public.subjects
+  for all using (public.is_admin()) with check (public.is_admin());
+
+-- Chapters RLS
+create policy "chapters_read_authorized" on public.chapters
+  for select using (
+    public.is_admin() or (
+      exists (select 1 from public.profiles p where p.id = auth.uid() and p.is_active = true)
+      and (public.current_student_class_id() is null or class_id = public.current_student_class_id())
+    )
+  );
+create policy "chapters_admin_write" on public.chapters
+  for all using (public.is_admin()) with check (public.is_admin());
+
+-- Notes RLS
+create policy "notes_read_authorized" on public.notes
+  for select using (
+    public.is_admin() or (
+      is_published = true
+      and exists (select 1 from public.profiles p where p.id = auth.uid() and p.is_active = true)
+      and (public.current_student_class_id() is null or class_id = public.current_student_class_id())
+    )
+  );
+create policy "notes_admin_write" on public.notes
+  for all using (public.is_admin()) with check (public.is_admin());
+
+-- Videos RLS
+create policy "videos_read_authorized" on public.videos
+  for select using (
+    public.is_admin() or (
+      is_published = true
+      and exists (select 1 from public.profiles p where p.id = auth.uid() and p.is_active = true)
+      and (public.current_student_class_id() is null or class_id = public.current_student_class_id())
+    )
+  );
+create policy "videos_admin_write" on public.videos
+  for all using (public.is_admin()) with check (public.is_admin());
+
+-- Bookmarks RLS (strictly private to owner)
+create policy "bookmarks_owner_all" on public.bookmarks
+  for all using (auth.uid() = user_id) with check (auth.uid() = user_id);
+
+-- Notifications RLS
+create policy "notifications_read_authorized" on public.notifications
+  for select using (
+    public.is_admin() or (
+      exists (select 1 from public.profiles p where p.id = auth.uid() and p.is_active = true)
+      and target_role in ('all', 'student')
+      and (target_class_id is null or target_class_id = public.current_student_class_id())
+    )
+  );
+create policy "notifications_admin_write" on public.notifications
+  for all using (public.is_admin()) with check (public.is_admin());
+
+-- App Settings RLS
+create policy "app_settings_read_authenticated" on public.app_settings
+  for select using (auth.uid() is not null);
+create policy "app_settings_admin_write" on public.app_settings
+  for all using (public.is_admin()) with check (public.is_admin());
+
+-- Supabase Storage Bucket & Policies for PDFs and Thumbnails
+insert into storage.buckets (id, name, public)
+values ('study-materials', 'study-materials', false)
+on conflict (id) do nothing;
+
+create policy "storage_read_active_users" on storage.objects
+  for select using (
+    bucket_id = 'study-materials'
+    and exists (select 1 from public.profiles p where p.id = auth.uid() and p.is_active = true)
+  );
+
+create policy "storage_admin_insert" on storage.objects
+  for insert with check (
+    bucket_id = 'study-materials' and public.is_admin()
+  );
+
+create policy "storage_admin_update" on storage.objects
+  for update using (
+    bucket_id = 'study-materials' and public.is_admin()
+  );
+
+create policy "storage_admin_delete" on storage.objects
+  for delete using (
+    bucket_id = 'study-materials' and public.is_admin()
+  );
+
+-- 10. Bootstrap your first Admin user (run after creating your Admin user in Authentication -> Users):
+-- Replace 'admin@yourdomain.com' and 'Admin Name' with your Supabase Auth user's email and display name.
+-- insert into public.profiles (id, email, full_name, role, is_active)
+-- select id, email, 'Admin Name', 'admin', true
+-- from auth.users
+-- where email = 'admin@yourdomain.com'
+-- on conflict (id) do update set role = 'admin', is_active = true;

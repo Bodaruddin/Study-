@@ -1,0 +1,6 @@
+{
+  "name": "Study Hub",
+  "description": "Premium study materials and video learning app with dedicated Admin and Student panels.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

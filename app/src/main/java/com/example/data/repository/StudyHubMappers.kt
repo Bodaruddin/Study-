@@ -1,0 +1,141 @@
+package com.example.data.repository
+
+import com.example.data.local.AppSettingsEntity
+import com.example.data.local.BookmarkEntity
+import com.example.data.local.ChapterEntity
+import com.example.data.local.ClassEntity
+import com.example.data.local.DownloadedNoteEntity
+import com.example.data.local.LocalUserEntity
+import com.example.data.local.NoteEntity
+import com.example.data.local.NotificationEntity
+import com.example.data.local.SubjectEntity
+import com.example.data.local.VideoEntity
+import com.example.data.model.AppNotification
+import com.example.data.model.AppSettings
+import com.example.data.model.BookmarkItem
+import com.example.data.model.BookmarkItemType
+import com.example.data.model.Chapter
+import com.example.data.model.DownloadedNote
+import com.example.data.model.StudyClass
+import com.example.data.model.StudyNote
+import com.example.data.model.StudyVideo
+import com.example.data.model.Subject
+import com.example.data.model.UserProfile
+import com.example.data.model.UserRole
+import com.example.data.remote.SupabaseAppSettingsDto
+import com.example.data.remote.SupabaseBookmarkDto
+import com.example.data.remote.SupabaseChapterDto
+import com.example.data.remote.SupabaseClassDto
+import com.example.data.remote.SupabaseNoteDto
+import com.example.data.remote.SupabaseNotificationDto
+import com.example.data.remote.SupabaseProfileDto
+import com.example.data.remote.SupabaseSubjectDto
+import com.example.data.remote.SupabaseVideoDto
+import java.text.SimpleDateFormat
+import java.util.Date
+import java.util.Locale
+import java.util.TimeZone
+
+internal fun parseIsoTimestampMillis(raw: String?): Long {
+  if (raw.isNullOrBlank()) return System.currentTimeMillis()
+  val formats =
+    listOf(
+      "yyyy-MM-dd'T'HH:mm:ss.SSSSSSXXX",
+      "yyyy-MM-dd'T'HH:mm:ss.SSSXXX",
+      "yyyy-MM-dd'T'HH:mm:ssXXX",
+      "yyyy-MM-dd'T'HH:mm:ss'Z'",
+    )
+  for (fmt in formats) {
+    try {
+      val sdf = SimpleDateFormat(fmt, Locale.US).apply { timeZone = TimeZone.getTimeZone("UTC") }
+      val date = sdf.parse(raw)
+      if (date != null) return date.time
+    } catch (_: Exception) {}
+  }
+  return System.currentTimeMillis()
+}
+
+fun formatDateShort(millis: Long): String {
+  val sdf = SimpleDateFormat("MMM d, yyyy", Locale.US)
+  return sdf.format(Date(millis))
+}
+
+fun formatFileSize(bytes: Long): String {
+  if (bytes <= 0L) return "0 KB"
+  val kb = bytes / 1024.0
+  val mb = kb / 1024.0
+  return if (mb >= 1.0) String.format(Locale.US, "%.1f MB", mb)
+  else String.format(Locale.US, "%.0f KB", kb.coerceAtLeast(1.0))
+}
+
+// Room -> Domain
+fun LocalUserEntity.toDomain() =
+  UserProfile(id, email, fullName, UserRole.fromRaw(role), classId, isActive, createdAtMillis)
+
+fun ClassEntity.toDomain() = StudyClass(id, name, description, sortOrder, createdAtMillis)
+
+fun SubjectEntity.toDomain() =
+  Subject(id, classId, name, iconKey, colorKey, description, createdAtMillis)
+
+fun ChapterEntity.toDomain() =
+  Chapter(id, classId, subjectId, title, chapterNumber, description, createdAtMillis)
+
+fun NoteEntity.toDomain() =
+  StudyNote(
+    id, classId, subjectId, chapterId, title, description,
+    pdfUrl, storagePath, fileSizeBytes, isPublished, createdAtMillis, updatedAtMillis,
+  )
+
+fun VideoEntity.toDomain() =
+  StudyVideo(
+    id, classId, subjectId, chapterId, title, description,
+    youtubeUrl, youtubeVideoId, thumbnailUrl, durationText, isPublished, createdAtMillis, updatedAtMillis,
+  )
+
+fun BookmarkEntity.toDomain() =
+  BookmarkItem(id, userId, BookmarkItemType.fromRaw(itemType), itemId, createdAtMillis)
+
+fun NotificationEntity.toDomain() =
+  AppNotification(id, title, message, targetRole, targetClassId, isRead, createdAtMillis)
+
+fun AppSettingsEntity.toDomain() =
+  AppSettings(appStatus, maintenanceMode, allowDownloads, welcomeBannerText)
+
+fun DownloadedNoteEntity.toDomain() =
+  DownloadedNote(noteId, title, subjectName, className, localFilePath, fileSizeBytes, downloadedAtMillis)
+
+// Supabase DTO -> Domain
+fun SupabaseProfileDto.toDomain() =
+  UserProfile(id, email, fullName, UserRole.fromRaw(role), classId, isActive, parseIsoTimestampMillis(createdAt))
+
+fun SupabaseClassDto.toDomain() =
+  StudyClass(id, name, description, sortOrder, parseIsoTimestampMillis(createdAt))
+
+fun SupabaseSubjectDto.toDomain() =
+  Subject(id, classId, name, iconKey, colorKey, description, parseIsoTimestampMillis(createdAt))
+
+fun SupabaseChapterDto.toDomain() =
+  Chapter(id, classId, subjectId, title, chapterNumber, description, parseIsoTimestampMillis(createdAt))
+
+fun SupabaseNoteDto.toDomain() =
+  StudyNote(
+    id, classId, subjectId, chapterId, title, description,
+    pdfUrl, storagePath, fileSizeBytes, isPublished,
+    parseIsoTimestampMillis(createdAt), parseIsoTimestampMillis(updatedAt),
+  )
+
+fun SupabaseVideoDto.toDomain() =
+  StudyVideo(
+    id, classId, subjectId, chapterId, title, description,
+    youtubeUrl, youtubeVideoId, thumbnailUrl, durationText, isPublished,
+    parseIsoTimestampMillis(createdAt), parseIsoTimestampMillis(updatedAt),
+  )
+
+fun SupabaseBookmarkDto.toDomain() =
+  BookmarkItem(id, userId, BookmarkItemType.fromRaw(itemType), itemId, parseIsoTimestampMillis(createdAt))
+
+fun SupabaseNotificationDto.toDomain() =
+  AppNotification(id, title, message, targetRole, targetClassId, false, parseIsoTimestampMillis(createdAt))
+
+fun SupabaseAppSettingsDto.toDomain() =
+  AppSettings(appStatus, maintenanceMode, allowDownloads, welcomeBannerText)

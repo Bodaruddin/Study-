@@ -1,0 +1,151 @@
+package com.example.data.model
+
+enum class UserRole(val raw: String) {
+  ADMIN("admin"),
+  STUDENT("student");
+
+  companion object {
+    fun fromRaw(raw: String?): UserRole =
+      entries.firstOrNull { it.raw.equals(raw, ignoreCase = true) } ?: STUDENT
+  }
+}
+
+data class UserProfile(
+  val id: String,
+  val email: String,
+  val fullName: String,
+  val role: UserRole,
+  val classId: String? = null,
+  val isActive: Boolean = true,
+  val createdAtMillis: Long = System.currentTimeMillis(),
+)
+
+data class StudyClass(
+  val id: String,
+  val name: String,
+  val description: String = "",
+  val sortOrder: Int = 0,
+  val createdAtMillis: Long = System.currentTimeMillis(),
+)
+
+data class Subject(
+  val id: String,
+  val classId: String,
+  val name: String,
+  val iconKey: String = "book",
+  val colorKey: String = "blue",
+  val description: String = "",
+  val createdAtMillis: Long = System.currentTimeMillis(),
+)
+
+data class Chapter(
+  val id: String,
+  val classId: String,
+  val subjectId: String,
+  val title: String,
+  val chapterNumber: Int = 1,
+  val description: String = "",
+  val createdAtMillis: Long = System.currentTimeMillis(),
+)
+
+data class StudyNote(
+  val id: String,
+  val classId: String,
+  val subjectId: String,
+  val chapterId: String,
+  val title: String,
+  val description: String = "",
+  val pdfUrl: String,
+  val storagePath: String = "",
+  val fileSizeBytes: Long = 0L,
+  val isPublished: Boolean = true,
+  val createdAtMillis: Long = System.currentTimeMillis(),
+  val updatedAtMillis: Long = System.currentTimeMillis(),
+)
+
+data class StudyVideo(
+  val id: String,
+  val classId: String,
+  val subjectId: String,
+  val chapterId: String,
+  val title: String,
+  val description: String = "",
+  val youtubeUrl: String,
+  val youtubeVideoId: String,
+  val thumbnailUrl: String,
+  val durationText: String = "",
+  val isPublished: Boolean = true,
+  val createdAtMillis: Long = System.currentTimeMillis(),
+  val updatedAtMillis: Long = System.currentTimeMillis(),
+)
+
+enum class BookmarkItemType(val raw: String) {
+  NOTE("note"),
+  VIDEO("video");
+
+  companion object {
+    fun fromRaw(raw: String?): BookmarkItemType =
+      entries.firstOrNull { it.raw.equals(raw, ignoreCase = true) } ?: NOTE
+  }
+}
+
+data class BookmarkItem(
+  val id: String,
+  val userId: String,
+  val itemType: BookmarkItemType,
+  val itemId: String,
+  val createdAtMillis: Long = System.currentTimeMillis(),
+)
+
+data class AppNotification(
+  val id: String,
+  val title: String,
+  val message: String,
+  val targetRole: String = "student",
+  val targetClassId: String? = null,
+  val isRead: Boolean = false,
+  val createdAtMillis: Long = System.currentTimeMillis(),
+)
+
+data class AppSettings(
+  val appStatus: String = "All Systems Working",
+  val maintenanceMode: Boolean = false,
+  val allowDownloads: Boolean = true,
+  val welcomeBannerText: String = "Keep Learning and Achieve More...",
+)
+
+data class DownloadedNote(
+  val noteId: String,
+  val title: String,
+  val subjectName: String,
+  val className: String,
+  val localFilePath: String,
+  val fileSizeBytes: Long,
+  val downloadedAtMillis: Long,
+)
+
+data class AuthSession(
+  val user: UserProfile,
+  val accessToken: String = "",
+  val refreshToken: String = "",
+)
+
+data class YouTubeMetadata(
+  val videoId: String,
+  val title: String,
+  val authorName: String,
+  val thumbnailUrl: String,
+)
+
+data class StudyHubSnapshot(
+  val classes: List<StudyClass> = emptyList(),
+  val subjects: List<Subject> = emptyList(),
+  val chapters: List<Chapter> = emptyList(),
+  val notes: List<StudyNote> = emptyList(),
+  val videos: List<StudyVideo> = emptyList(),
+  val students: List<UserProfile> = emptyList(),
+  val bookmarks: List<BookmarkItem> = emptyList(),
+  val notifications: List<AppNotification> = emptyList(),
+  val downloadedNotes: List<DownloadedNote> = emptyList(),
+  val settings: AppSettings = AppSettings(),
+)
