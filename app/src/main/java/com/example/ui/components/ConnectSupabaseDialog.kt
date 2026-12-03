@@ -59,6 +59,8 @@ import com.example.ui.theme.SoftLavender
 fun ConnectSupabaseDialog(
   initialUrl: String = "",
   onConnect: (url: String, anonKey: String, onResult: (Result<String>) -> Unit) -> Unit,
+  onDisconnect: (() -> Unit)? = null,
+  onSetupLocalAdmin: (() -> Unit)? = null,
   onDismiss: () -> Unit,
 ) {
   var projectUrl by remember(initialUrl) {
@@ -157,6 +159,16 @@ fun ConnectSupabaseDialog(
             Text(text = errorText.orEmpty(), style = MaterialTheme.typography.bodySmall, color = DangerRed)
           }
         }
+
+        if (onSetupLocalAdmin != null) {
+          TextButton(
+            onClick = onSetupLocalAdmin,
+            enabled = !isSubmitting,
+            modifier = Modifier.fillMaxWidth(),
+          ) {
+            Text("Use Offline Local Database (Setup Local Admin)")
+          }
+        }
       }
     },
     confirmButton = {
@@ -187,8 +199,15 @@ fun ConnectSupabaseDialog(
       }
     },
     dismissButton = {
-      TextButton(onClick = onDismiss, enabled = !isSubmitting) {
-        Text("Cancel")
+      Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+        if (onDisconnect != null) {
+          TextButton(onClick = onDisconnect, enabled = !isSubmitting) {
+            Text("Disconnect", color = DangerRed)
+          }
+        }
+        TextButton(onClick = onDismiss, enabled = !isSubmitting) {
+          Text("Cancel")
+        }
       }
     },
   )

@@ -22,6 +22,6 @@ dependencyResolutionManagement {
   }
 }
 
-rootProject.name = "Study Hub"
+rootProject.name = "NextGen"
 
 include(":app")

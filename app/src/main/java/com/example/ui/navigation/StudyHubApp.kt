@@ -158,7 +158,7 @@ fun StudyHubApp(viewModel: StudyHubViewModel = viewModel(factory = StudyHubViewM
         is AuthUiState.Checking -> {
           StudyHubPastelBackground {
             Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
-              LoadingStateBox("Starting Study Hub...")
+              LoadingStateBox("Starting NextGen...")
             }
           }
         }
@@ -168,7 +168,7 @@ fun StudyHubApp(viewModel: StudyHubViewModel = viewModel(factory = StudyHubViewM
             authState = currentAuth,
             hasRuntimeSupabaseOverride = viewModel.hasRuntimeSupabaseOverride,
             currentEndpointUrl = viewModel.currentEndpointUrl,
-            onSignIn = { email, password, role -> viewModel.signIn(email, password, role) },
+            onSignIn = { email, password -> viewModel.signIn(email, password, null) },
             onClaimInitialAdmin = { name, email, password ->
               viewModel.claimInitialAdmin(name, email, password)
             },
@@ -368,7 +368,7 @@ private fun AdminPanelHost(
                 StudyHubLogoBadge(size = 44.dp)
                 Spacer(Modifier.width(10.dp))
                 Column {
-                  Text("Study Hub", style = MaterialTheme.typography.titleLarge, color = PureWhite)
+                  Text("NextGen", style = MaterialTheme.typography.titleLarge, color = PureWhite)
                   Text("Admin Panel", style = MaterialTheme.typography.bodySmall, color = PureWhite.copy(alpha = 0.85f))
                 }
               }
@@ -579,7 +579,7 @@ private fun StudentPanelHost(
       ) {
         EmptyStateCard(
           icon = Icons.Rounded.Build,
-          title = "Study Hub Maintenance",
+          title = "NextGen Maintenance",
           message = "Your Administrator has temporarily enabled maintenance mode. Please check back shortly.",
           actionLabel = "Sign Out",
           onAction = { viewModel.signOut() },

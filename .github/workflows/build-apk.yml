@@ -65,6 +65,9 @@ jobs:
           set -euo pipefail
           if [ -f "./debug.keystore" ]; then
             echo "Temporary debug keystore already exists at ./debug.keystore."
+          elif [ -f "./debug.keystore.base64" ] && [ -s "./debug.keystore.base64" ]; then
+            tr -d '\r' < ./debug.keystore.base64 | base64 -d > ./debug.keystore
+            echo "Restored consistent debug keystore from ./debug.keystore.base64."
           else
             if [ -n "${JAVA_HOME:-}" ] && [ -x "${JAVA_HOME}/bin/keytool" ]; then
               KEYTOOL_BIN="${JAVA_HOME}/bin/keytool"
@@ -94,7 +97,7 @@ jobs:
             echo "::error::Failed to create ./debug.keystore."
             exit 1
           fi
-          echo "Verified temporary debug keystore exists."
+          echo "Verified debug keystore exists."
 
       - name: Build debug APK
         shell: bash

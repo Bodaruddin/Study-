@@ -137,7 +137,7 @@ fun StudentDashboardScreen(
     }
 
   if (uiState.isLoading) {
-    LoadingStateBox("Loading your Study Hub...")
+    LoadingStateBox("Loading NextGen...")
     return
   }
 

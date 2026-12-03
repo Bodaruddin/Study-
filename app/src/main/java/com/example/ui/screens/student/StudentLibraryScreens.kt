@@ -771,7 +771,7 @@ fun SearchScreen(
   StudyHubPastelBackground {
     Scaffold(
       containerColor = Color.Transparent,
-      topBar = { SubScreenTopBar(title = "Search Study Hub", onBackClick = onBack) },
+      topBar = { SubScreenTopBar(title = "Search NextGen", onBackClick = onBack) },
     ) { padding ->
       LazyColumn(
         modifier = Modifier.fillMaxSize().padding(padding),

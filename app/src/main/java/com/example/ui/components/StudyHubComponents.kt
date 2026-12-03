@@ -156,10 +156,10 @@ fun StudyHubBrandTopBar(
         text =
           buildAnnotatedString {
             withStyle(SpanStyle(color = DarkNavy, fontWeight = FontWeight.Bold)) {
-              append("Study ")
+              append("Next")
             }
-            withStyle(SpanStyle(color = RoyalPurple, fontWeight = FontWeight.Bold)) {
-              append("Hub")
+            withStyle(SpanStyle(color = RoyalBlue, fontWeight = FontWeight.Bold)) {
+              append("Gen")
             }
           },
         style = MaterialTheme.typography.titleLarge.copy(fontSize = 21.sp),
@@ -189,7 +189,7 @@ fun StudyHubBrandTopBar(
         }
       } else {
         Text(
-          text = "Learn • Practice • Grow",
+          text = "Learn Today, Lead Tomorrow.",
           style = MaterialTheme.typography.bodySmall,
           color = SlateText,
           maxLines = 1,
@@ -666,7 +666,7 @@ fun EmptyStateCard(
 }
 
 @Composable
-fun LoadingStateBox(message: String = "Loading Study Hub...") {
+fun LoadingStateBox(message: String = "Loading NextGen...") {
   Column(
     modifier = Modifier.fillMaxWidth().padding(32.dp),
     horizontalAlignment = Alignment.CenterHorizontally,

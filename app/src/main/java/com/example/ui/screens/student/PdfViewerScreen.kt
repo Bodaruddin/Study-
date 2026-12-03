@@ -178,7 +178,7 @@ fun PdfViewerScreen(
     ) { padding ->
       Box(modifier = Modifier.fillMaxSize().padding(padding).padding(horizontal = 12.dp)) {
         when {
-          isLoading -> LoadingStateBox("Rendering PDF inside Study Hub...")
+          isLoading -> LoadingStateBox("Rendering PDF inside NextGen...")
           errorMsg != null -> {
             Column(modifier = Modifier.padding(16.dp)) {
               ErrorStateCard(

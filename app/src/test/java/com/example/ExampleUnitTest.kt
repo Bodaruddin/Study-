@@ -127,4 +127,12 @@ class ExampleUnitTest {
     assertEquals(3, adminFiltered.classes.size)
     assertEquals(4, adminFiltered.notes.size)
   }
+
+  @Test
+  fun userRole_autoDetectsAdminAndStudentRoles() {
+    assertEquals(UserRole.ADMIN, UserRole.fromRaw("admin"))
+    assertEquals(UserRole.ADMIN, UserRole.fromRaw("ADMIN"))
+    assertEquals(UserRole.STUDENT, UserRole.fromRaw("student"))
+    assertEquals(UserRole.STUDENT, UserRole.fromRaw(null))
+  }
 }

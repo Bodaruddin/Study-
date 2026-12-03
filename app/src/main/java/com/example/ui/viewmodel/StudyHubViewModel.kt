@@ -117,7 +117,7 @@ class StudyHubViewModel(private val repository: StudyHubRepository) : ViewModel(
       }
   }
 
-  fun signIn(email: String, password: String, role: UserRole) {
+  fun signIn(email: String, password: String, role: UserRole? = null) {
     val current = _authState.value as? AuthUiState.Unauthenticated ?: return
     _authState.value = current.copy(isSubmitting = true, error = null)
     viewModelScope.launch {

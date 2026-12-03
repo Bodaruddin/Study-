@@ -344,7 +344,7 @@ class StudyHubRepository(
   suspend fun signIn(
     email: String,
     password: String,
-    expectedRole: UserRole,
+    expectedRole: UserRole? = null,
   ): Result<AuthSession> {
     val cleanEmail = email.trim().lowercase()
     if (!cleanEmail.contains("@") || password.isBlank()) {
@@ -362,7 +362,7 @@ class StudyHubRepository(
     api: SupabaseApiService,
     email: String,
     password: String,
-    expectedRole: UserRole,
+    expectedRole: UserRole?,
   ): Result<AuthSession> =
     withContext(Dispatchers.IO) {
       try {
@@ -382,7 +382,7 @@ class StudyHubRepository(
         if (!profile.isActive) {
           return@withContext Result.failure(IllegalStateException("Your account is suspended. Contact Admin."))
         }
-        if (profile.role != expectedRole) {
+        if (expectedRole != null && profile.role != expectedRole) {
           return@withContext Result.failure(
             IllegalStateException("Please sign in from the ${profile.role.raw.replaceFirstChar { it.uppercase() }} tab.")
           )
@@ -400,10 +400,18 @@ class StudyHubRepository(
   private suspend fun signInLocal(
     email: String,
     password: String,
-    expectedRole: UserRole,
+    expectedRole: UserRole?,
   ): Result<AuthSession> {
     val user = dao.findUserByEmail(email)
-      ?: return Result.failure(IllegalStateException("Account not found. Students must be created by Admin."))
+      ?: return Result.failure(
+        IllegalStateException(
+          if (dao.countAdmins() == 0) {
+            "Cloud database is not connected in this app build. Tap the cloud icon to connect Supabase or ask your Admin for an updated APK."
+          } else {
+            "Account not found. Students must be created by Admin."
+          }
+        )
+      )
     if (!PasswordHasher.verify(password, user.passwordSalt, user.passwordHash)) {
       return Result.failure(IllegalStateException("Incorrect email or password."))
     }
@@ -411,7 +419,7 @@ class StudyHubRepository(
       return Result.failure(IllegalStateException("Account is suspended. Contact Admin."))
     }
     val domain = user.toDomain()
-    if (domain.role != expectedRole) {
+    if (expectedRole != null && domain.role != expectedRole) {
       return Result.failure(
         IllegalStateException("Please log in using the ${domain.role.raw.replaceFirstChar { it.uppercase() }} panel tab.")
       )

@@ -240,7 +240,7 @@ fun StudentManagementScreen(
   pendingDelete?.let { student ->
     ConfirmDeleteDialog(
       title = "Remove Student",
-      message = "Revoke Study Hub access for ${student.fullName}?",
+      message = "Revoke NextGen access for ${student.fullName}?",
       onConfirm = {
         onDeleteStudent(student.id)
         pendingDelete = null
@@ -511,7 +511,7 @@ fun AdminSettingsScreen(
       SectionContainerCard(title = "App Settings", icon = Icons.Rounded.Settings, actionText = null) {
         Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
           Text(
-            text = "Backend: ${if (isSupabaseConfigured) "Supabase Cloud & Storage Active" else "Local SQLite Mode (configure Secrets for Cloud)"}",
+            text = "Backend: ${if (isSupabaseConfigured) "Supabase Cloud & Storage Active" else "Local Database Active"}",
             style = MaterialTheme.typography.bodySmall,
             color = RoyalPurple,
           )

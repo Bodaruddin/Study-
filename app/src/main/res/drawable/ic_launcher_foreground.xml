@@ -1,34 +1,8 @@
 <?xml version="1.0" encoding="utf-8"?>
-<vector xmlns:android="http://schemas.android.com/apk/res/android"
-    android:width="108dp"
-    android:height="108dp"
-    android:viewportWidth="108"
-    android:viewportHeight="108">
-    <!-- Open book left page -->
-    <path
-        android:fillColor="#E0F2FE"
-        android:pathData="M30,54 L53,58 L53,75 L30,71 Z" />
-    <!-- Open book right page -->
-    <path
-        android:fillColor="#FFFFFF"
-        android:pathData="M78,54 L55,58 L55,75 L78,71 Z" />
-    <!-- Book spine -->
-    <path
-        android:fillColor="#38BDF8"
-        android:pathData="M52,58 L56,58 L56,75 L52,75 Z" />
-    <!-- Graduation cap diamond -->
-    <path
-        android:fillColor="#FFFFFF"
-        android:pathData="M54,30 L79,41 L54,51 L29,41 Z" />
-    <!-- Graduation cap base -->
-    <path
-        android:fillColor="#DBEAFE"
-        android:pathData="M39,45 L39,53 C39,56 46,59 54,59 C62,59 69,56 69,53 L69,45 L54,51 Z" />
-    <!-- Gold tassel -->
-    <path
-        android:fillColor="#FBBF24"
-        android:pathData="M73,43 L76,43 L76,55 L73,55 Z" />
-    <path
-        android:fillColor="#F59E0B"
-        android:pathData="M72,54 L77,54 L78,60 L71,60 Z" />
-</vector>
+<layer-list xmlns:android="http://schemas.android.com/apk/res/android">
+    <item
+        android:width="72dp"
+        android:height="72dp"
+        android:drawable="@drawable/nextgen_logo"
+        android:gravity="center" />
+</layer-list>

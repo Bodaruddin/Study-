@@ -661,7 +661,7 @@ private fun AppStatusDetailsDialog(
 ) {
   AlertDialog(
     onDismissRequest = onDismiss,
-    title = { Text("Study Hub System Status", style = MaterialTheme.typography.titleLarge) },
+    title = { Text("NextGen System Status", style = MaterialTheme.typography.titleLarge) },
     text = {
       Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
         Text(

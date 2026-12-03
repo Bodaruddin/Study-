@@ -1,13 +1,18 @@
 package com.example.ui.components
 
 import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxScope
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
@@ -17,10 +22,15 @@ import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.StrokeJoin
 import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
+import com.example.R
+import com.example.ui.theme.CardBorderLight
 import com.example.ui.theme.IceBackgroundBottom
 import com.example.ui.theme.IceBackgroundTop
+import com.example.ui.theme.PureWhite
 
 @Composable
 fun StudyHubPastelBackground(
@@ -75,108 +85,19 @@ fun StudyHubPastelBackground(
 
 @Composable
 fun StudyHubLogoBadge(modifier: Modifier = Modifier, size: Dp = 44.dp) {
-  Canvas(modifier = modifier.size(size)) {
-    val w = this.size.width
-    val h = this.size.height
-
-    // Open book shadow
-    drawOval(
-      color = Color(0x281D4ED8),
-      topLeft = Offset(w * 0.10f, h * 0.80f),
-      size = Size(w * 0.80f, h * 0.14f),
-    )
-
-    // Left book cover
-    val leftCover =
-      Path().apply {
-        moveTo(w * 0.08f, h * 0.56f)
-        lineTo(w * 0.50f, h * 0.65f)
-        lineTo(w * 0.50f, h * 0.88f)
-        lineTo(w * 0.08f, h * 0.78f)
-        close()
-      }
-    drawPath(
-      path = leftCover,
-      brush = Brush.linearGradient(listOf(Color(0xFF38BDF8), Color(0xFF1D4ED8))),
-    )
-
-    // Right book cover
-    val rightCover =
-      Path().apply {
-        moveTo(w * 0.92f, h * 0.56f)
-        lineTo(w * 0.50f, h * 0.65f)
-        lineTo(w * 0.50f, h * 0.88f)
-        lineTo(w * 0.92f, h * 0.78f)
-        close()
-      }
-    drawPath(
-      path = rightCover,
-      brush = Brush.linearGradient(listOf(Color(0xFF2563EB), Color(0xFF5B21B6))),
-    )
-
-    // Open pages
-    val leftPage =
-      Path().apply {
-        moveTo(w * 0.13f, h * 0.52f)
-        lineTo(w * 0.49f, h * 0.60f)
-        lineTo(w * 0.49f, h * 0.82f)
-        lineTo(w * 0.13f, h * 0.72f)
-        close()
-      }
-    drawPath(path = leftPage, color = Color(0xFFE0F2FE))
-
-    val rightPage =
-      Path().apply {
-        moveTo(w * 0.87f, h * 0.52f)
-        lineTo(w * 0.51f, h * 0.60f)
-        lineTo(w * 0.51f, h * 0.82f)
-        lineTo(w * 0.87f, h * 0.72f)
-        close()
-      }
-    drawPath(path = rightPage, color = Color.White)
-
-    // Graduation cap base
-    val capBase =
-      Path().apply {
-        moveTo(w * 0.28f, h * 0.34f)
-        lineTo(w * 0.72f, h * 0.34f)
-        lineTo(w * 0.72f, h * 0.47f)
-        quadraticTo(w * 0.50f, h * 0.55f, w * 0.28f, h * 0.47f)
-        close()
-      }
-    drawPath(
-      path = capBase,
-      brush = Brush.verticalGradient(listOf(Color(0xFF1E293B), Color(0xFF4C1D95))),
-    )
-
-    // Graduation cap top diamond
-    val capTop =
-      Path().apply {
-        moveTo(w * 0.50f, h * 0.12f)
-        lineTo(w * 0.90f, h * 0.29f)
-        lineTo(w * 0.50f, h * 0.45f)
-        lineTo(w * 0.10f, h * 0.29f)
-        close()
-      }
-    drawPath(
-      path = capTop,
-      brush = Brush.linearGradient(listOf(Color(0xFF0F172A), Color(0xFF334155))),
-    )
-
-    // Gold tassel
-    drawLine(
-      color = Color(0xFFFBBF24),
-      start = Offset(w * 0.81f, h * 0.32f),
-      end = Offset(w * 0.81f, h * 0.54f),
-      strokeWidth = w * 0.045f,
-      cap = StrokeCap.Round,
-    )
-    drawCircle(
-      color = Color(0xFFF59E0B),
-      radius = w * 0.045f,
-      center = Offset(w * 0.81f, h * 0.55f),
-    )
-  }
+  val shape = RoundedCornerShape(12.dp)
+  Image(
+    painter = painterResource(id = R.drawable.nextgen_logo),
+    contentDescription = "NextGen Logo",
+    contentScale = ContentScale.Crop,
+    modifier =
+      modifier
+        .size(size)
+        .shadow(4.dp, shape, spotColor = Color(0x331D4ED8))
+        .clip(shape)
+        .background(PureWhite)
+        .border(1.dp, CardBorderLight, shape),
+  )
 }
 
 @Composable
