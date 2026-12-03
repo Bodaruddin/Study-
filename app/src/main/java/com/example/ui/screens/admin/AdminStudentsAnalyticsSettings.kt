@@ -261,7 +261,9 @@ private fun StudentFormDialog(
   var name by remember { mutableStateOf(existing?.fullName.orEmpty()) }
   var email by remember { mutableStateOf(existing?.email.orEmpty()) }
   var password by remember { mutableStateOf("") }
-  var selectedClassId by remember { mutableStateOf(existing?.classId) }
+  var selectedClassId by remember(existing, classes) {
+    mutableStateOf(if (existing == null) classes.firstOrNull()?.id else existing.classId)
+  }
   var isActive by remember { mutableStateOf(existing?.isActive ?: true) }
   var classMenuOpen by remember { mutableStateOf(false) }
 
@@ -292,11 +294,12 @@ private fun StudentFormDialog(
           singleLine = true,
           modifier = Modifier.fillMaxWidth().testTag("student_password_input"),
         )
+        val selectedClass = classes.firstOrNull { it.id == selectedClassId }
         ExposedDropdownMenuBox(
           expanded = classMenuOpen,
           onExpandedChange = { classMenuOpen = !classMenuOpen },
         ) {
-          val selectedName = classes.firstOrNull { it.id == selectedClassId }?.name ?: "All Classes"
+          val selectedName = selectedClass?.name ?: "All Classes (Unrestricted)"
           OutlinedTextField(
             value = selectedName,
             onValueChange = {},
@@ -306,18 +309,28 @@ private fun StudentFormDialog(
             modifier = Modifier.fillMaxWidth().menuAnchor(MenuAnchorType.PrimaryNotEditable),
           )
           ExposedDropdownMenu(expanded = classMenuOpen, onDismissRequest = { classMenuOpen = false }) {
-            DropdownMenuItem(
-              text = { Text("All Classes") },
-              onClick = { selectedClassId = null; classMenuOpen = false },
-            )
             classes.forEach { cls ->
               DropdownMenuItem(
                 text = { Text(cls.name) },
                 onClick = { selectedClassId = cls.id; classMenuOpen = false },
               )
             }
+            DropdownMenuItem(
+              text = { Text("All Classes (Unrestricted)") },
+              onClick = { selectedClassId = null; classMenuOpen = false },
+            )
           }
         }
+        Text(
+          text =
+            when {
+              classes.isEmpty() -> "No classes created yet. Add classes in Settings -> Class Management."
+              selectedClass != null -> "Student will only see ${selectedClass.name} notes, videos, and subjects."
+              else -> "Unrestricted: Student can view content from all classes."
+            },
+          style = MaterialTheme.typography.labelSmall,
+          color = if (selectedClass != null) EmeraldGreen else MutedSlate,
+        )
         Row(
           modifier = Modifier.fillMaxWidth(),
           verticalAlignment = Alignment.CenterVertically,

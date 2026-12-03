@@ -30,6 +30,7 @@ import androidx.compose.material.icons.rounded.History
 import androidx.compose.material.icons.rounded.Layers
 import androidx.compose.material.icons.rounded.Person
 import androidx.compose.material.icons.rounded.PlayArrow
+import androidx.compose.material.icons.rounded.School
 import androidx.compose.material.icons.rounded.Search
 import androidx.compose.material.icons.rounded.Star
 import androidx.compose.material.icons.rounded.Videocam
@@ -158,6 +159,8 @@ fun StudentDashboardScreen(
         Row(verticalAlignment = Alignment.CenterVertically) {
           Column(modifier = Modifier.weight(1f)) {
             val firstName = user.fullName.split(" ").firstOrNull().orEmpty().ifBlank { "Student" }
+            val assignedClassName =
+              user.classId?.let { classMap[it]?.name } ?: snapshot.classes.singleOrNull()?.name
             Text(
               text = "Hello, $firstName! \uD83D\uDC4B",
               style = MaterialTheme.typography.titleMedium,
@@ -169,6 +172,32 @@ fun StudentDashboardScreen(
               style = MaterialTheme.typography.headlineMedium.copy(fontSize = 25.sp),
               color = PureWhite,
             )
+            if (!assignedClassName.isNullOrBlank()) {
+              Spacer(Modifier.height(6.dp))
+              Row(
+                modifier =
+                  Modifier.clip(RoundedCornerShape(50))
+                    .background(PureWhite.copy(alpha = 0.20f))
+                    .padding(horizontal = 10.dp, vertical = 4.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(5.dp),
+              ) {
+                Icon(
+                  imageVector = Icons.Rounded.School,
+                  contentDescription = null,
+                  tint = PureWhite,
+                  modifier = Modifier.size(13.dp),
+                )
+                Text(
+                  text = assignedClassName,
+                  style = MaterialTheme.typography.labelSmall,
+                  color = PureWhite,
+                  fontWeight = FontWeight.SemiBold,
+                  maxLines = 1,
+                  overflow = TextOverflow.Ellipsis,
+                )
+              }
+            }
             Spacer(Modifier.height(6.dp))
             Text(
               text = snapshot.settings.welcomeBannerText,

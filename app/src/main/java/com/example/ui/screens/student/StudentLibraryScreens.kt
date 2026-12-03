@@ -137,6 +137,16 @@ fun StudentNotesScreen(
       )
     }
 
+    if (snap.classes.size == 1) {
+      item {
+        BadgePill(
+          text = "Showing ${snap.classes.first().name} Notes Only",
+          bg = SoftLavender,
+          fg = RoyalPurple,
+        )
+      }
+    }
+
     if (snap.subjects.isNotEmpty()) {
       item {
         LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -219,6 +229,16 @@ fun StudentVideosScreen(
       )
     }
 
+    if (snap.classes.size == 1) {
+      item {
+        BadgePill(
+          text = "Showing ${snap.classes.first().name} Videos Only",
+          bg = SoftLavender,
+          fg = RoyalPurple,
+        )
+      }
+    }
+
     if (snap.subjects.isNotEmpty()) {
       item {
         LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -277,7 +297,10 @@ fun StudentMoreScreen(
       Text("Explore & Tools", style = MaterialTheme.typography.titleLarge, color = DarkNavy)
     }
     item {
-      MoreMenuCard("Browse Classes & Subjects", "${snap.classes.size} Classes • ${snap.subjects.size} Subjects", Icons.Rounded.Layers, onOpenClassesSubjects)
+      val curriculumSubtitle =
+        if (snap.classes.size == 1) "${snap.classes.first().name} • ${snap.subjects.size} Subjects"
+        else "${snap.classes.size} Classes • ${snap.subjects.size} Subjects"
+      MoreMenuCard("Browse Classes & Subjects", curriculumSubtitle, Icons.Rounded.Layers, onOpenClassesSubjects)
     }
     item {
       MoreMenuCard("My Bookmarks", "${snap.bookmarks.size} saved notes & videos", Icons.Rounded.Bookmark, onOpenBookmarks)
@@ -339,7 +362,9 @@ fun BrowseCurriculumScreen(
 ) {
   val classes = uiState.snapshot.classes
   val subjects = uiState.snapshot.subjects
-  var selectedClassId by remember { mutableStateOf<String?>(null) }
+  var selectedClassId by remember(classes) {
+    mutableStateOf(if (classes.size == 1) classes.first().id else null)
+  }
   val filteredSubjects =
     remember(subjects, selectedClassId) {
       subjects.filter { selectedClassId == null || it.classId == selectedClassId }
@@ -355,7 +380,15 @@ fun BrowseCurriculumScreen(
         contentPadding = PaddingValues(16.dp),
         verticalArrangement = Arrangement.spacedBy(12.dp),
       ) {
-        if (classes.isNotEmpty()) {
+        if (classes.size == 1) {
+          item {
+            BadgePill(
+              text = "Enrolled Class: ${classes.first().name}",
+              bg = SoftLavender,
+              fg = RoyalPurple,
+            )
+          }
+        } else if (classes.size > 1) {
           item {
             LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
               item {

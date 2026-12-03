@@ -56,6 +56,86 @@ import okhttp3.OkHttpClient
 import okhttp3.Request
 import okhttp3.RequestBody.Companion.toRequestBody
 
+internal object StudySnapshotFilter {
+  fun filterForRole(
+    snapshot: StudyHubSnapshot,
+    role: UserRole,
+    studentClassId: String?,
+  ): StudyHubSnapshot {
+    if (role == UserRole.ADMIN) return snapshot
+    val allowedClass = studentClassId?.trim()?.takeIf { it.isNotBlank() }
+    val classes =
+      if (allowedClass == null) snapshot.classes
+      else snapshot.classes.filter { it.id.trim().equals(allowedClass, ignoreCase = true) }
+    val allowedClassName = classes.firstOrNull()?.name?.trim()
+
+    val subjects =
+      if (allowedClass == null) snapshot.subjects
+      else snapshot.subjects.filter { it.classId.trim().equals(allowedClass, ignoreCase = true) }
+    val allowedSubjectIds = subjects.map { it.id }.toSet()
+
+    val chapters =
+      if (allowedClass == null) snapshot.chapters
+      else snapshot.chapters.filter {
+        it.classId.trim().equals(allowedClass, ignoreCase = true) &&
+          (allowedSubjectIds.isEmpty() || allowedSubjectIds.contains(it.subjectId))
+      }
+
+    val notes =
+      snapshot.notes.filter {
+        it.isPublished &&
+          (allowedClass == null || it.classId.trim().equals(allowedClass, ignoreCase = true))
+      }
+    val videos =
+      snapshot.videos.filter {
+        it.isPublished &&
+          (allowedClass == null || it.classId.trim().equals(allowedClass, ignoreCase = true))
+      }
+
+    val allowedNoteIds = notes.map { it.id }.toSet()
+    val allowedVideoIds = videos.map { it.id }.toSet()
+
+    val bookmarks =
+      if (allowedClass == null) {
+        snapshot.bookmarks
+      } else {
+        snapshot.bookmarks.filter { bm ->
+          when (bm.itemType) {
+            BookmarkItemType.NOTE -> allowedNoteIds.contains(bm.itemId)
+            BookmarkItemType.VIDEO -> allowedVideoIds.contains(bm.itemId)
+          }
+        }
+      }
+
+    val downloadedNotes =
+      if (allowedClass == null) {
+        snapshot.downloadedNotes
+      } else {
+        snapshot.downloadedNotes.filter { dl ->
+          allowedNoteIds.contains(dl.noteId) ||
+            (!allowedClassName.isNullOrBlank() && dl.className.trim().equals(allowedClassName, ignoreCase = true))
+        }
+      }
+
+    val notifications =
+      snapshot.notifications.filter {
+        val targetCls = it.targetClassId?.trim()?.takeIf { c -> c.isNotBlank() }
+        (it.targetRole == "all" || it.targetRole == "student") &&
+          (targetCls == null || allowedClass == null || targetCls.equals(allowedClass, ignoreCase = true))
+      }
+    return snapshot.copy(
+      classes = classes,
+      subjects = subjects,
+      chapters = chapters,
+      notes = notes,
+      videos = videos,
+      bookmarks = bookmarks,
+      downloadedNotes = downloadedNotes,
+      notifications = notifications,
+    )
+  }
+}
+
 class StudyHubRepository(
   private val context: Context,
   private val dao: StudyHubDao,
@@ -109,6 +189,13 @@ class StudyHubRepository(
         if (refreshed) {
           refreshRemoteData()
         }
+      }
+    } else if (!remoteConfigured) {
+      val freshLocal = dao.findUserById(saved.user.id)?.toDomain()
+      if (freshLocal != null) {
+        val updated = saved.copy(user = freshLocal)
+        sessionPrefs.saveSession(updated)
+        _currentSession.value = updated
       }
     }
     return _currentSession.value
@@ -347,16 +434,32 @@ class StudyHubRepository(
     _currentSession.value = null
   }
 
+  fun observeCurrentUser(userId: String): Flow<UserProfile?> =
+    if (_isRemoteMode.value) {
+      _currentSession.map { session -> session?.user?.takeIf { it.id == userId } }
+    } else {
+      dao.observeUsers().map { list -> list.firstOrNull { it.id == userId }?.toDomain() }
+    }
+
   fun observeSnapshot(userId: String, role: UserRole, studentClassId: String?): Flow<StudyHubSnapshot> {
     return if (_isRemoteMode.value) {
-      combine(_remoteSnapshot, dao.observeDownloadedNotes(), _localReadNotificationIds) { remote, downloaded, readIds ->
+      combine(
+        _remoteSnapshot,
+        _currentSession,
+        dao.observeDownloadedNotes(),
+        _localReadNotificationIds,
+      ) { remote, session, downloaded, readIds ->
+        val effectiveClassId =
+          if (session?.user?.id == userId) session.user.classId else studentClassId
+        val effectiveRole =
+          if (session?.user?.id == userId) session.user.role else role
         filterSnapshotForRole(
           remote.copy(
             downloadedNotes = downloaded.map { it.toDomain() },
             notifications = remote.notifications.map { it.copy(isRead = it.isRead || readIds.contains(it.id)) },
           ),
-          role,
-          studentClassId,
+          effectiveRole,
+          effectiveClassId,
         )
       }
     } else {
@@ -384,8 +487,9 @@ class StudyHubRepository(
           dao.observeDownloadedNotes(),
           dao.observeSettings(),
         ) { users, bookmarks, notifications, downloaded, settings ->
+          val liveCurrentUser = users.firstOrNull { it.id == userId }?.toDomain()
           Triple(
-            users.filter { it.role == UserRole.STUDENT.raw }.map { it.toDomain() },
+            Pair(users.filter { it.role == UserRole.STUDENT.raw }.map { it.toDomain() }, liveCurrentUser),
             bookmarks.map { it.toDomain() },
             Triple(
               notifications.map { it.toDomain() },
@@ -395,50 +499,27 @@ class StudyHubRepository(
           )
         }
       combine(localContentFlow, localMetaFlow) { content, meta ->
+        val liveUser = meta.first.second
+        val effectiveClassId = if (liveUser != null) liveUser.classId else studentClassId
+        val effectiveRole = liveUser?.role ?: role
         val merged =
           content.copy(
-            students = meta.first,
+            students = meta.first.first,
             bookmarks = meta.second,
             notifications = meta.third.first,
             downloadedNotes = meta.third.second,
             settings = meta.third.third,
           )
-        filterSnapshotForRole(merged, role, studentClassId)
+        filterSnapshotForRole(merged, effectiveRole, effectiveClassId)
       }
     }
   }
 
-  private fun filterSnapshotForRole(
+  internal fun filterSnapshotForRole(
     snapshot: StudyHubSnapshot,
     role: UserRole,
     studentClassId: String?,
-  ): StudyHubSnapshot {
-    if (role == UserRole.ADMIN) return snapshot
-    val allowedClass = studentClassId?.takeIf { it.isNotBlank() }
-    val classes =
-      if (allowedClass == null) snapshot.classes else snapshot.classes.filter { it.id == allowedClass }
-    val subjects =
-      if (allowedClass == null) snapshot.subjects else snapshot.subjects.filter { it.classId == allowedClass }
-    val chapters =
-      if (allowedClass == null) snapshot.chapters else snapshot.chapters.filter { it.classId == allowedClass }
-    val notes =
-      snapshot.notes.filter { it.isPublished && (allowedClass == null || it.classId == allowedClass) }
-    val videos =
-      snapshot.videos.filter { it.isPublished && (allowedClass == null || it.classId == allowedClass) }
-    val notifications =
-      snapshot.notifications.filter {
-        (it.targetRole == "all" || it.targetRole == "student") &&
-          (it.targetClassId == null || allowedClass == null || it.targetClassId == allowedClass)
-      }
-    return snapshot.copy(
-      classes = classes,
-      subjects = subjects,
-      chapters = chapters,
-      notes = notes,
-      videos = videos,
-      notifications = notifications,
-    )
-  }
+  ): StudyHubSnapshot = StudySnapshotFilter.filterForRole(snapshot, role, studentClassId)
 
   private suspend fun tryRefreshToken(): Boolean {
     val api = remoteApi ?: return false
@@ -485,6 +566,14 @@ class StudyHubRepository(
         }
         if (classesRes.code() == 401) {
           return@withContext Result.failure(IllegalStateException("Session expired. Please sign in again."))
+        }
+        val latestSelfProfile =
+          api.getProfiles(key, bearer, idFilter = "eq.${session.user.id}").body()?.firstOrNull()?.toDomain()
+        if (latestSelfProfile != null) {
+          val updatedSession = session.copy(user = latestSelfProfile)
+          session = updatedSession
+          sessionPrefs.saveSession(updatedSession)
+          _currentSession.value = updatedSession
         }
         val classes = classesRes.body().orEmpty().map { it.toDomain() }
         val subjects = api.getSubjects(key, bearer).body().orEmpty().map { it.toDomain() }

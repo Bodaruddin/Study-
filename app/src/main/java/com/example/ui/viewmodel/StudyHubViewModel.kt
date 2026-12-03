@@ -15,6 +15,7 @@ import com.example.data.model.DatabaseDiagnosticReport
 import com.example.data.model.StudyHubSnapshot
 import com.example.data.model.StudyNote
 import com.example.data.model.StudyVideo
+import com.example.data.model.UserProfile
 import com.example.data.model.UserRole
 import com.example.data.model.YouTubeMetadata
 import com.example.data.repository.StudyHubRepository
@@ -40,6 +41,7 @@ sealed interface AuthUiState {
 data class StudyHubUiState(
   val isLoading: Boolean = true,
   val isBusy: Boolean = false,
+  val currentUser: UserProfile? = null,
   val snapshot: StudyHubSnapshot = StudyHubSnapshot(),
   val diagnosticReport: DatabaseDiagnosticReport? = null,
   val errorMessage: String? = null,
@@ -84,9 +86,24 @@ class StudyHubViewModel(private val repository: StudyHubRepository) : ViewModel(
 
   private fun startObserving(session: AuthSession) {
     observerJob?.cancel()
-    _uiState.update { it.copy(isLoading = true, errorMessage = null) }
+    _uiState.update { it.copy(isLoading = true, currentUser = session.user, errorMessage = null) }
     observerJob =
       viewModelScope.launch {
+        launch {
+          repository
+            .observeCurrentUser(session.user.id)
+            .catch { }
+            .collect { latestUser ->
+              if (latestUser != null) {
+                if (!latestUser.isActive) {
+                  signOut()
+                  _uiState.update { it.copy(toastMessage = "Your account has been suspended by Admin.") }
+                } else {
+                  _uiState.update { it.copy(currentUser = latestUser) }
+                }
+              }
+            }
+        }
         repository
           .observeSnapshot(session.user.id, session.user.role, session.user.classId)
           .catch { err ->

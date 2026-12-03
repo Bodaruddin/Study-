@@ -1,8 +1,20 @@
 package com.example
 
 import com.example.data.local.PasswordHasher
+import com.example.data.model.AppNotification
+import com.example.data.model.BookmarkItem
+import com.example.data.model.BookmarkItemType
+import com.example.data.model.Chapter
+import com.example.data.model.DownloadedNote
+import com.example.data.model.StudyClass
+import com.example.data.model.StudyHubSnapshot
+import com.example.data.model.StudyNote
+import com.example.data.model.StudyVideo
+import com.example.data.model.Subject
+import com.example.data.model.UserRole
 import com.example.data.remote.SupabaseConfig
 import com.example.data.remote.YouTubeHelper
+import com.example.data.repository.StudySnapshotFilter
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
@@ -42,5 +54,77 @@ class ExampleUnitTest {
     assertEquals("https://demo.supabase.co", SupabaseConfig.url)
     SupabaseConfig.clearRuntimeConfig()
     assertFalse(SupabaseConfig.hasRuntimeOverride)
+  }
+
+  @Test
+  fun snapshotFilter_class10StudentOnlySeesClass10Content() {
+    val snapshot =
+      StudyHubSnapshot(
+        classes =
+          listOf(
+            StudyClass(id = "cls-9", name = "Class 9th", sortOrder = 1),
+            StudyClass(id = "cls-10", name = "Class 10th", sortOrder = 2),
+            StudyClass(id = "cls-12", name = "Class 12th", sortOrder = 3),
+          ),
+        subjects =
+          listOf(
+            Subject(id = "sub-9-math", classId = "cls-9", name = "Math 9"),
+            Subject(id = "sub-10-math", classId = "cls-10", name = "Mathematics"),
+            Subject(id = "sub-12-phys", classId = "cls-12", name = "Physics 12"),
+          ),
+        chapters =
+          listOf(
+            Chapter(id = "ch-9", classId = "cls-9", subjectId = "sub-9-math", title = "Number System", chapterNumber = 1),
+            Chapter(id = "ch-10", classId = "cls-10", subjectId = "sub-10-math", title = "Quadratic Equations", chapterNumber = 1),
+            Chapter(id = "ch-12", classId = "cls-12", subjectId = "sub-12-phys", title = "Electrostatics", chapterNumber = 1),
+          ),
+        notes =
+          listOf(
+            StudyNote(id = "note-9", classId = "cls-9", subjectId = "sub-9-math", chapterId = "ch-9", title = "Class 9 Notes", pdfUrl = "/tmp/9.pdf", isPublished = true),
+            StudyNote(id = "note-10-pub", classId = "cls-10", subjectId = "sub-10-math", chapterId = "ch-10", title = "Class 10 Notes", pdfUrl = "/tmp/10.pdf", isPublished = true),
+            StudyNote(id = "note-10-draft", classId = "cls-10", subjectId = "sub-10-math", chapterId = "ch-10", title = "Draft 10 Notes", pdfUrl = "/tmp/10d.pdf", isPublished = false),
+            StudyNote(id = "note-12", classId = "cls-12", subjectId = "sub-12-phys", chapterId = "ch-12", title = "Class 12 Notes", pdfUrl = "/tmp/12.pdf", isPublished = true),
+          ),
+        videos =
+          listOf(
+            StudyVideo(id = "vid-9", classId = "cls-9", subjectId = "sub-9-math", chapterId = "ch-9", title = "Class 9 Video", youtubeUrl = "https://youtu.be/abc12345678", youtubeVideoId = "abc12345678", thumbnailUrl = "", isPublished = true),
+            StudyVideo(id = "vid-10-pub", classId = "cls-10", subjectId = "sub-10-math", chapterId = "ch-10", title = "Class 10 Video", youtubeUrl = "https://youtu.be/xyz12345678", youtubeVideoId = "xyz12345678", thumbnailUrl = "", isPublished = true),
+            StudyVideo(id = "vid-10-draft", classId = "cls-10", subjectId = "sub-10-math", chapterId = "ch-10", title = "Draft 10 Video", youtubeUrl = "https://youtu.be/drf12345678", youtubeVideoId = "drf12345678", thumbnailUrl = "", isPublished = false),
+          ),
+        bookmarks =
+          listOf(
+            BookmarkItem(id = "bm-1", userId = "stu-1", itemType = BookmarkItemType.NOTE, itemId = "note-9"),
+            BookmarkItem(id = "bm-2", userId = "stu-1", itemType = BookmarkItemType.NOTE, itemId = "note-10-pub"),
+            BookmarkItem(id = "bm-3", userId = "stu-1", itemType = BookmarkItemType.VIDEO, itemId = "vid-9"),
+            BookmarkItem(id = "bm-4", userId = "stu-1", itemType = BookmarkItemType.VIDEO, itemId = "vid-10-pub"),
+          ),
+        downloadedNotes =
+          listOf(
+            DownloadedNote(noteId = "note-9", title = "Class 9 Notes", subjectName = "Math 9", className = "Class 9th", localFilePath = "/tmp/9.pdf", fileSizeBytes = 100, downloadedAtMillis = 1),
+            DownloadedNote(noteId = "note-10-pub", title = "Class 10 Notes", subjectName = "Mathematics", className = "Class 10th", localFilePath = "/tmp/10.pdf", fileSizeBytes = 200, downloadedAtMillis = 2),
+          ),
+        notifications =
+          listOf(
+            AppNotification(id = "n-all", title = "Welcome", message = "All students", targetRole = "student", targetClassId = null),
+            AppNotification(id = "n-9", title = "Class 9", message = "Only 9", targetRole = "student", targetClassId = "cls-9"),
+            AppNotification(id = "n-10", title = "Class 10", message = "Only 10", targetRole = "student", targetClassId = "cls-10"),
+            AppNotification(id = "n-admin", title = "Admin", message = "Only admin", targetRole = "admin", targetClassId = null),
+          ),
+      )
+
+    val filtered = StudySnapshotFilter.filterForRole(snapshot, UserRole.STUDENT, "cls-10")
+
+    assertEquals(listOf("cls-10"), filtered.classes.map { it.id })
+    assertEquals(listOf("sub-10-math"), filtered.subjects.map { it.id })
+    assertEquals(listOf("ch-10"), filtered.chapters.map { it.id })
+    assertEquals(listOf("note-10-pub"), filtered.notes.map { it.id })
+    assertEquals(listOf("vid-10-pub"), filtered.videos.map { it.id })
+    assertEquals(listOf("bm-2", "bm-4"), filtered.bookmarks.map { it.id })
+    assertEquals(listOf("note-10-pub"), filtered.downloadedNotes.map { it.noteId })
+    assertEquals(listOf("n-all", "n-10"), filtered.notifications.map { it.id })
+
+    val adminFiltered = StudySnapshotFilter.filterForRole(snapshot, UserRole.ADMIN, null)
+    assertEquals(3, adminFiltered.classes.size)
+    assertEquals(4, adminFiltered.notes.size)
   }
 }

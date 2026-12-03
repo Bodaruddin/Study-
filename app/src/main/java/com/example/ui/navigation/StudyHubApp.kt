@@ -181,18 +181,20 @@ fun StudyHubApp(viewModel: StudyHubViewModel = viewModel(factory = StudyHubViewM
         }
 
         is AuthUiState.Authenticated -> {
-          val user = currentAuth.session.user
-          key(user.id) {
-            if (user.role == UserRole.ADMIN) {
+          val sessionUser = currentAuth.session.user
+          val liveUser =
+            uiState.currentUser?.takeIf { it.id == sessionUser.id } ?: sessionUser
+          key(sessionUser.id) {
+            if (liveUser.role == UserRole.ADMIN) {
               AdminPanelHost(
-                user = user,
+                user = liveUser,
                 uiState = uiState,
                 isSupabaseConfigured = isSupabaseConfigured,
                 viewModel = viewModel,
               )
             } else {
               StudentPanelHost(
-                user = user,
+                user = liveUser,
                 uiState = uiState,
                 viewModel = viewModel,
               )
