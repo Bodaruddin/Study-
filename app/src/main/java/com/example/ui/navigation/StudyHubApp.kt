@@ -62,6 +62,7 @@ import androidx.lifecycle.viewmodel.compose.viewModel
 import com.example.data.model.BookmarkItemType
 import com.example.data.model.Chapter
 import com.example.data.model.StudyNote
+import com.example.data.model.StudyQuestion
 import com.example.data.model.StudyVideo
 import com.example.data.model.Subject
 import com.example.data.model.UserProfile
@@ -121,7 +122,10 @@ private sealed interface AdminSubRoute {
   data class UploadNote(val editNote: StudyNote? = null) : AdminSubRoute
   data class AddVideo(val editVideo: StudyVideo? = null) : AdminSubRoute
   data class ManageContent(val initialTab: Int = 0) : AdminSubRoute
-  data object Questions : AdminSubRoute
+  data class Questions(
+    val openAddInitially: Boolean = false,
+    val initialEditQuestion: StudyQuestion? = null,
+  ) : AdminSubRoute
   data object Database : AdminSubRoute
   data object Notifications : AdminSubRoute
   data object Profile : AdminSubRoute
@@ -152,8 +156,9 @@ fun StudyHubApp(viewModel: StudyHubViewModel = viewModel(factory = StudyHubViewM
   LaunchedEffect(uiState.toastMessage) {
     val msg = uiState.toastMessage
     if (!msg.isNullOrBlank()) {
-      snackbarHostState.showSnackbar(msg)
       viewModel.consumeToast()
+      snackbarHostState.currentSnackbarData?.dismiss()
+      snackbarHostState.showSnackbar(msg)
     }
   }
 
@@ -305,11 +310,16 @@ private fun AdminPanelHost(
         onAddVideo = { subRoute = AdminSubRoute.AddVideo() },
         onEditVideo = { subRoute = AdminSubRoute.AddVideo(editVideo = it) },
         onDeleteVideo = { viewModel.deleteVideo(it) },
+        onAddQuestion = { subRoute = AdminSubRoute.Questions(openAddInitially = true) },
+        onEditQuestion = { q -> subRoute = AdminSubRoute.Questions(openAddInitially = true, initialEditQuestion = q) },
+        onDeleteQuestion = { viewModel.deleteQuestion(it) },
       )
     }
     is AdminSubRoute.Questions -> {
       AdminQuestionsScreen(
         uiState = uiState,
+        openAddInitially = route.openAddInitially,
+        initialEditQuestion = route.initialEditQuestion,
         onBack = { subRoute = AdminSubRoute.None },
         onSaveQuestion = { existing, clsId, subId, chId, qText, aText, opts, correctIdx, pub, done ->
           viewModel.saveQuestion(existing, clsId, subId, chId, qText, aText, opts, correctIdx, pub, done)
@@ -410,7 +420,7 @@ private fun AdminPanelHost(
             }
             AdminDrawerItem("Manage Questions", Icons.AutoMirrored.Rounded.Help, false) {
               scope.launch { drawerState.close() }
-              subRoute = AdminSubRoute.Questions
+              subRoute = AdminSubRoute.Questions()
             }
             AdminDrawerItem("Manage Database", Icons.Rounded.Storage, false) {
               scope.launch { drawerState.close() }
@@ -474,6 +484,7 @@ private fun AdminPanelHost(
                       isSupabaseConfigured = isSupabaseConfigured,
                       onUploadNotesClick = { subRoute = AdminSubRoute.UploadNote() },
                       onAddVideoClick = { subRoute = AdminSubRoute.AddVideo() },
+                      onUploadQuestionsClick = { subRoute = AdminSubRoute.Questions(openAddInitially = true) },
                       onManageContentClick = { tab -> subRoute = AdminSubRoute.ManageContent(tab) },
                       onNavigateStudents = { selectedTab = AdminNavTab.STUDENTS },
                       onNavigateSubjects = { subRoute = AdminSubRoute.Subjects },
@@ -492,6 +503,8 @@ private fun AdminPanelHost(
                         viewModel.saveStudent(id, name, email, pass, classId, active, done)
                       },
                       onDeleteStudent = { viewModel.deleteStudent(it) },
+                      onToggleBlockStudent = { id, block -> viewModel.setStudentBlocked(id, block) },
+                      onForceLogoutStudent = { id -> viewModel.forceLogoutStudent(id) },
                     )
                   }
                   AdminNavTab.ANALYTICS -> AdminAnalyticsScreen(uiState = uiState)
@@ -506,7 +519,7 @@ private fun AdminPanelHost(
                       onOpenUploadNotes = { subRoute = AdminSubRoute.UploadNote() },
                       onOpenAddVideo = { subRoute = AdminSubRoute.AddVideo() },
                       onOpenManageContent = { subRoute = AdminSubRoute.ManageContent() },
-                      onOpenQuestions = { subRoute = AdminSubRoute.Questions },
+                      onOpenQuestions = { subRoute = AdminSubRoute.Questions() },
                       onOpenDatabase = { subRoute = AdminSubRoute.Database },
                       onOpenNotifications = { subRoute = AdminSubRoute.Notifications },
                       onOpenProfile = { subRoute = AdminSubRoute.Profile },

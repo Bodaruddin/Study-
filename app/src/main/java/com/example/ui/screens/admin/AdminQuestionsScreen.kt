@@ -33,6 +33,7 @@ import androidx.compose.material3.ExposedDropdownMenuDefaults
 import androidx.compose.material3.FloatingActionButton
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
+import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.MenuAnchorType
 import androidx.compose.material3.OutlinedTextField
@@ -80,6 +81,8 @@ import com.example.ui.viewmodel.StudyHubUiState
 @Composable
 fun AdminQuestionsScreen(
   uiState: StudyHubUiState,
+  openAddInitially: Boolean = false,
+  initialEditQuestion: StudyQuestion? = null,
   onBack: () -> Unit,
   onSaveQuestion: (
     existingQuestion: StudyQuestion?,
@@ -100,8 +103,10 @@ fun AdminQuestionsScreen(
   val subjectMap = remember(snapshot.subjects) { snapshot.subjects.associateBy { it.id } }
   val chapterMap = remember(snapshot.chapters) { snapshot.chapters.associateBy { it.id } }
 
-  var showEditor by remember { mutableStateOf(false) }
-  var editingQuestion by remember { mutableStateOf<StudyQuestion?>(null) }
+  var showEditor by remember(openAddInitially, initialEditQuestion) {
+    mutableStateOf(openAddInitially || initialEditQuestion != null)
+  }
+  var editingQuestion by remember(initialEditQuestion) { mutableStateOf(initialEditQuestion) }
   var deletingQuestion by remember { mutableStateOf<StudyQuestion?>(null) }
 
   StudyHubPastelBackground {
@@ -111,8 +116,10 @@ fun AdminQuestionsScreen(
       floatingActionButton = {
         FloatingActionButton(
           onClick = {
-            editingQuestion = null
-            showEditor = true
+            if (!uiState.isBusy) {
+              editingQuestion = null
+              showEditor = true
+            }
           },
           containerColor = RoyalPurple,
           contentColor = PureWhite,
@@ -122,25 +129,31 @@ fun AdminQuestionsScreen(
         }
       },
     ) { padding ->
-      LazyColumn(
-        modifier = Modifier.fillMaxSize().padding(padding),
-        contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 12.dp, bottom = 88.dp),
-        verticalArrangement = Arrangement.spacedBy(12.dp),
-      ) {
-        if (snapshot.questions.isEmpty()) {
-          item {
-            EmptyStateCard(
-              icon = Icons.AutoMirrored.Rounded.Help,
-              title = "No questions added yet",
-              message = "Add practice MCQs or short Q&A items for your students.",
-              actionLabel = "Add Question",
-              onAction = {
-                editingQuestion = null
-                showEditor = true
-              },
-            )
-          }
-        } else {
+      Column(modifier = Modifier.fillMaxSize().padding(padding)) {
+        if (uiState.isBusy) {
+          LinearProgressIndicator(modifier = Modifier.fillMaxWidth(), color = RoyalPurple)
+        }
+        LazyColumn(
+          modifier = Modifier.fillMaxSize(),
+          contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 12.dp, bottom = 88.dp),
+          verticalArrangement = Arrangement.spacedBy(12.dp),
+        ) {
+          if (snapshot.questions.isEmpty()) {
+            item {
+              EmptyStateCard(
+                icon = Icons.AutoMirrored.Rounded.Help,
+                title = "No questions added yet",
+                message = "Add practice MCQs or short Q&A items for your students.",
+                actionLabel = "Add Question",
+                onAction = {
+                  if (!uiState.isBusy) {
+                    editingQuestion = null
+                    showEditor = true
+                  }
+                },
+              )
+            }
+          } else {
           items(snapshot.questions, key = { it.id }) { q ->
             Surface(
               modifier = Modifier.fillMaxWidth().shadow(6.dp, RoundedCornerShape(18.dp)),
@@ -182,15 +195,17 @@ fun AdminQuestionsScreen(
                     editingQuestion = q
                     showEditor = true
                   },
+                  enabled = !uiState.isBusy,
                 ) {
                   Icon(Icons.Rounded.Edit, contentDescription = "Edit question", tint = ElectricBlue)
                 }
-                IconButton(onClick = { deletingQuestion = q }) {
+                IconButton(onClick = { deletingQuestion = q }, enabled = !uiState.isBusy) {
                   Icon(Icons.Rounded.Delete, contentDescription = "Delete question", tint = DangerRed)
                 }
               }
             }
           }
+        }
         }
       }
     }
@@ -223,6 +238,7 @@ fun AdminQuestionsScreen(
     ConfirmDeleteDialog(
       title = "Delete Question",
       message = "Delete this question permanently?",
+      isBusy = uiState.isBusy,
       onConfirm = {
         onDeleteQuestion(q.id)
         deletingQuestion = null
@@ -285,7 +301,7 @@ private fun QuestionEditorDialog(
   var isPublished by remember { mutableStateOf(existingQuestion?.isPublished ?: true) }
 
   AlertDialog(
-    onDismissRequest = onDismiss,
+    onDismissRequest = { if (!uiState.isBusy) onDismiss() },
     title = {
       Text(if (existingQuestion == null) "Add Question" else "Edit Question", fontWeight = FontWeight.Bold, color = DarkNavy)
     },
@@ -401,7 +417,7 @@ private fun QuestionEditorDialog(
       )
     },
     dismissButton = {
-      TextButton(onClick = onDismiss) { Text("Cancel") }
+      TextButton(onClick = onDismiss, enabled = !uiState.isBusy) { Text("Cancel") }
     },
   )
 }

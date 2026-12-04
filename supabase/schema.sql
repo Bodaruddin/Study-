@@ -327,7 +327,172 @@ create policy "storage_admin_delete" on storage.objects
     bucket_id = 'study-materials' and public.is_admin()
   );
 
--- 10. Bootstrap your first Admin user (run after creating momrooj@nextgen.local in Authentication -> Users):
+-- 10. Instant Student Creation RPC (Bypasses Auth email send rate limits & auto-confirms email; Admin-only)
+create or replace function public.admin_create_student(
+  p_email text,
+  p_password text,
+  p_full_name text,
+  p_class_id uuid default null,
+  p_is_active boolean default true
+)
+returns uuid
+language plpgsql
+security definer
+set search_path = public, auth, extensions
+as $$
+declare
+  v_clean_email text := lower(trim(p_email));
+  v_clean_name text := trim(p_full_name);
+  v_uid uuid;
+  v_has_profile boolean;
+begin
+  if not public.is_admin() then
+    raise exception 'Only an active Admin can add student accounts.';
+  end if;
+
+  if v_clean_name = '' or position('@' in v_clean_email) = 0 then
+    raise exception 'Enter a valid student name and email.';
+  end if;
+
+  if coalesce(char_length(p_password), 0) < 6 then
+    raise exception 'Initial password must be at least 6 characters.';
+  end if;
+
+  select id into v_uid
+  from auth.users
+  where lower(email) = v_clean_email
+  limit 1;
+
+  if v_uid is not null then
+    select exists(select 1 from public.profiles where id = v_uid) into v_has_profile;
+    if v_has_profile then
+      raise exception 'A student account with this email already exists.';
+    end if;
+
+    update auth.users
+    set encrypted_password = crypt(p_password, gen_salt('bf')),
+        email_confirmed_at = coalesce(email_confirmed_at, now()),
+        updated_at = now()
+    where id = v_uid;
+  else
+    v_uid := gen_random_uuid();
+
+    insert into auth.users (
+      id,
+      instance_id,
+      aud,
+      role,
+      email,
+      encrypted_password,
+      email_confirmed_at,
+      recovery_sent_at,
+      last_sign_in_at,
+      raw_app_meta_data,
+      raw_user_meta_data,
+      created_at,
+      updated_at,
+      confirmation_token,
+      email_change,
+      email_change_token_new,
+      recovery_token
+    )
+    values (
+      v_uid,
+      '00000000-0000-0000-0000-000000000000',
+      'authenticated',
+      'authenticated',
+      v_clean_email,
+      crypt(p_password, gen_salt('bf')),
+      now(),
+      null,
+      null,
+      '{"provider":"email","providers":["email"]}'::jsonb,
+      jsonb_build_object('full_name', v_clean_name),
+      now(),
+      now(),
+      '',
+      '',
+      '',
+      ''
+    );
+
+    insert into auth.identities (
+      id,
+      user_id,
+      provider_id,
+      provider,
+      identity_data,
+      last_sign_in_at,
+      created_at,
+      updated_at
+    )
+    values (
+      gen_random_uuid(),
+      v_uid,
+      v_uid::text,
+      'email',
+      jsonb_build_object(
+        'sub', v_uid::text,
+        'email', v_clean_email,
+        'email_verified', true,
+        'phone_verified', false
+      ),
+      now(),
+      now(),
+      now()
+    );
+  end if;
+
+  insert into public.profiles (id, email, full_name, role, class_id, is_active)
+  values (v_uid, v_clean_email, v_clean_name, 'student', p_class_id, p_is_active)
+  on conflict (id) do update
+    set email = excluded.email,
+        full_name = excluded.full_name,
+        role = 'student',
+        class_id = excluded.class_id,
+        is_active = excluded.is_active;
+
+  return v_uid;
+end;
+$$;
+
+revoke all on function public.admin_create_student(text, text, text, uuid, boolean) from public;
+grant execute on function public.admin_create_student(text, text, text, uuid, boolean) to authenticated;
+
+-- 10b. Force-Logout Student RPC (Revokes active sessions & refresh tokens for a student; Admin-only)
+create or replace function public.admin_logout_student(
+  p_student_id uuid
+)
+returns void
+language plpgsql
+security definer
+set search_path = public, auth, extensions
+as $$
+begin
+  if not public.is_admin() then
+    raise exception 'Only an active Admin can log out student accounts.';
+  end if;
+
+  if not exists (
+    select 1 from public.profiles
+    where id = p_student_id and role = 'student'
+  ) then
+    raise exception 'Student profile not found.';
+  end if;
+
+  delete from auth.refresh_tokens
+  where user_id::text = p_student_id::text
+     or session_id in (select id from auth.sessions where user_id = p_student_id);
+
+  delete from auth.sessions
+  where user_id = p_student_id;
+end;
+$$;
+
+revoke all on function public.admin_logout_student(uuid) from public;
+grant execute on function public.admin_logout_student(uuid) to authenticated;
+
+-- 11. Bootstrap your first Admin user (run after creating momrooj@nextgen.local in Authentication -> Users):
 -- insert into public.profiles (id, email, full_name, role, is_active)
 -- select id, email, 'Momrooj', 'admin', true
 -- from auth.users

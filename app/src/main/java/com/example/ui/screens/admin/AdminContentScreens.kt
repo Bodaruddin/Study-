@@ -24,6 +24,7 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.rounded.Help
 import androidx.compose.material.icons.rounded.Add
 import androidx.compose.material.icons.rounded.AutoAwesome
 import androidx.compose.material.icons.rounded.CloudUpload
@@ -36,6 +37,7 @@ import androidx.compose.material.icons.rounded.UploadFile
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.ExposedDropdownMenuBox
@@ -43,6 +45,7 @@ import androidx.compose.material3.ExposedDropdownMenuDefaults
 import androidx.compose.material3.FloatingActionButton
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
+import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.MenuAnchorType
 import androidx.compose.material3.OutlinedButton
@@ -77,6 +80,7 @@ import com.example.data.local.PickedPdfFile
 import com.example.data.model.Chapter
 import com.example.data.model.StudyClass
 import com.example.data.model.StudyNote
+import com.example.data.model.StudyQuestion
 import com.example.data.model.StudyVideo
 import com.example.data.model.Subject
 import com.example.data.model.YouTubeMetadata
@@ -217,6 +221,7 @@ fun UploadNoteScreen(
               selectedClassId = selectedClassId,
               selectedSubjectId = selectedSubjectId,
               selectedChapterId = selectedChapterId,
+              isBusy = uiState.isBusy,
               onSelectClass = { selectedClassId = it },
               onSelectSubject = { selectedSubjectId = it },
               onSelectChapter = { selectedChapterId = it },
@@ -486,6 +491,7 @@ fun AddVideoScreen(
               selectedClassId = selectedClassId,
               selectedSubjectId = selectedSubjectId,
               selectedChapterId = selectedChapterId,
+              isBusy = uiState.isBusy,
               onSelectClass = { selectedClassId = it },
               onSelectSubject = { selectedSubjectId = it },
               onSelectChapter = { selectedChapterId = it },
@@ -566,6 +572,7 @@ private fun CurriculumSelectorGroup(
   selectedClassId: String,
   selectedSubjectId: String,
   selectedChapterId: String,
+  isBusy: Boolean,
   onSelectClass: (String) -> Unit,
   onSelectSubject: (String) -> Unit,
   onSelectChapter: (String) -> Unit,
@@ -679,6 +686,7 @@ private fun CurriculumSelectorGroup(
     QuickInputDialog(
       title = "Quick Add Class",
       label = "Class Name (e.g. Class 10)",
+      isBusy = isBusy,
       onSave = { value ->
         onQuickCreateClass(value) { showAddClassDialog = false }
       },
@@ -690,6 +698,7 @@ private fun CurriculumSelectorGroup(
     QuickInputDialog(
       title = "Quick Add Subject",
       label = "Subject Name (e.g. Mathematics)",
+      isBusy = isBusy,
       onSave = { value ->
         onQuickCreateSubject(selectedClassId, value) { showAddSubjectDialog = false }
       },
@@ -701,6 +710,7 @@ private fun CurriculumSelectorGroup(
     QuickInputDialog(
       title = "Quick Add Chapter",
       label = "Chapter Title (e.g. Chapter 1: Basics)",
+      isBusy = isBusy,
       onSave = { value ->
         onQuickCreateChapter(selectedClassId, selectedSubjectId, value) { showAddChapterDialog = false }
       },
@@ -713,17 +723,19 @@ private fun CurriculumSelectorGroup(
 private fun QuickInputDialog(
   title: String,
   label: String,
+  isBusy: Boolean,
   onSave: (String) -> Unit,
   onDismiss: () -> Unit,
 ) {
   var value by remember { mutableStateOf("") }
   AlertDialog(
-    onDismissRequest = onDismiss,
+    onDismissRequest = { if (!isBusy) onDismiss() },
     title = { Text(title) },
     text = {
       OutlinedTextField(
         value = value,
         onValueChange = { value = it },
+        enabled = !isBusy,
         label = { Text(label) },
         singleLine = true,
         modifier = Modifier.fillMaxWidth(),
@@ -732,12 +744,19 @@ private fun QuickInputDialog(
     confirmButton = {
       Button(
         onClick = { if (value.isNotBlank()) onSave(value.trim()) },
+        enabled = !isBusy && value.isNotBlank(),
         colors = ButtonDefaults.buttonColors(containerColor = RoyalPurple),
       ) {
-        Text("Create", color = PureWhite)
+        if (isBusy) {
+          CircularProgressIndicator(modifier = Modifier.size(16.dp), strokeWidth = 2.dp, color = PureWhite)
+          Spacer(Modifier.width(8.dp))
+          Text("Creating...", color = PureWhite)
+        } else {
+          Text("Create", color = PureWhite)
+        }
       }
     },
-    dismissButton = { TextButton(onClick = onDismiss) { Text("Cancel") } },
+    dismissButton = { TextButton(onClick = onDismiss, enabled = !isBusy) { Text("Cancel") } },
   )
 }
 
@@ -752,11 +771,15 @@ fun ManageContentScreen(
   onAddVideo: () -> Unit,
   onEditVideo: (StudyVideo) -> Unit,
   onDeleteVideo: (String) -> Unit,
+  onAddQuestion: () -> Unit,
+  onEditQuestion: (StudyQuestion) -> Unit,
+  onDeleteQuestion: (String) -> Unit,
 ) {
-  var selectedTab by remember(initialTab) { mutableIntStateOf(initialTab) }
+  var selectedTab by remember(initialTab) { mutableIntStateOf(initialTab.coerceIn(0, 2)) }
   var searchQuery by remember { mutableStateOf("") }
   var deletingNote by remember { mutableStateOf<StudyNote?>(null) }
   var deletingVideo by remember { mutableStateOf<StudyVideo?>(null) }
+  var deletingQuestion by remember { mutableStateOf<StudyQuestion?>(null) }
 
   val subjectMap = remember(uiState.snapshot.subjects) { uiState.snapshot.subjects.associateBy { it.id } }
   val classMap = remember(uiState.snapshot.classes) { uiState.snapshot.classes.associateBy { it.id } }
@@ -773,6 +796,12 @@ fun ManageContentScreen(
         searchQuery.isBlank() || it.title.contains(searchQuery, ignoreCase = true)
       }
     }
+  val questions =
+    remember(uiState.snapshot.questions, searchQuery) {
+      uiState.snapshot.questions.filter {
+        searchQuery.isBlank() || it.questionText.contains(searchQuery, ignoreCase = true)
+      }
+    }
 
   StudyHubPastelBackground {
     Scaffold(
@@ -780,22 +809,39 @@ fun ManageContentScreen(
       topBar = { SubScreenTopBar(title = "Manage Content", onBackClick = onBack) },
       floatingActionButton = {
         FloatingActionButton(
-          onClick = { if (selectedTab == 0) onAddNote() else onAddVideo() },
+          onClick = {
+            if (!uiState.isBusy) {
+              when (selectedTab) {
+                0 -> onAddNote()
+                1 -> onAddVideo()
+                else -> onAddQuestion()
+              }
+            }
+          },
           containerColor = RoyalPurple,
           contentColor = PureWhite,
           modifier = Modifier.testTag("manage_content_add_fab"),
         ) {
           Icon(
             imageVector = Icons.Rounded.Add,
-            contentDescription = if (selectedTab == 0) "Upload Note" else "Add YouTube Video",
+            contentDescription =
+              when (selectedTab) {
+                0 -> "Upload Note"
+                1 -> "Add YouTube Video"
+                else -> "Upload Question"
+              },
           )
         }
       },
     ) { padding ->
       Column(modifier = Modifier.fillMaxSize().padding(padding)) {
+        if (uiState.isBusy) {
+          LinearProgressIndicator(modifier = Modifier.fillMaxWidth(), color = RoyalPurple)
+        }
         TabRow(selectedTabIndex = selectedTab, containerColor = PureWhite, contentColor = RoyalPurple) {
           Tab(selected = selectedTab == 0, onClick = { selectedTab = 0 }, text = { Text("Notes (${notes.size})") })
           Tab(selected = selectedTab == 1, onClick = { selectedTab = 1 }, text = { Text("Videos (${videos.size})") })
+          Tab(selected = selectedTab == 2, onClick = { selectedTab = 2 }, text = { Text("Questions (${questions.size})") })
         }
 
         OutlinedTextField(
@@ -858,17 +904,17 @@ fun ManageContentScreen(
                       bg = if (note.isPublished) SoftMint else Color(0xFFF1F5F9),
                       fg = if (note.isPublished) EmeraldGreen else MutedSlate,
                     )
-                    IconButton(onClick = { onEditNote(note) }) {
+                    IconButton(onClick = { onEditNote(note) }, enabled = !uiState.isBusy) {
                       Icon(Icons.Rounded.Edit, contentDescription = "Edit note", tint = ElectricBlue)
                     }
-                    IconButton(onClick = { deletingNote = note }) {
+                    IconButton(onClick = { deletingNote = note }, enabled = !uiState.isBusy) {
                       Icon(Icons.Rounded.Delete, contentDescription = "Delete note", tint = DangerRed)
                     }
                   }
                 }
               }
             }
-          } else {
+          } else if (selectedTab == 1) {
             if (videos.isEmpty()) {
               item {
                 EmptyStateCard(
@@ -902,11 +948,65 @@ fun ManageContentScreen(
                         color = RoyalPurple,
                       )
                     }
-                    IconButton(onClick = { onEditVideo(video) }) {
+                    IconButton(onClick = { onEditVideo(video) }, enabled = !uiState.isBusy) {
                       Icon(Icons.Rounded.Edit, contentDescription = "Edit video", tint = ElectricBlue)
                     }
-                    IconButton(onClick = { deletingVideo = video }) {
+                    IconButton(onClick = { deletingVideo = video }, enabled = !uiState.isBusy) {
                       Icon(Icons.Rounded.Delete, contentDescription = "Delete video", tint = DangerRed)
+                    }
+                  }
+                }
+              }
+            }
+          } else {
+            if (questions.isEmpty()) {
+              item {
+                EmptyStateCard(
+                  icon = Icons.AutoMirrored.Rounded.Help,
+                  title = "No questions yet",
+                  message = "Upload practice MCQs and short Q&A items for students.",
+                  actionLabel = "Upload Question",
+                  onAction = onAddQuestion,
+                )
+              }
+            } else {
+              items(questions, key = { it.id }) { q ->
+                Surface(
+                  modifier = Modifier.fillMaxWidth().shadow(6.dp, RoundedCornerShape(18.dp)),
+                  shape = RoundedCornerShape(18.dp),
+                  color = PureWhite,
+                ) {
+                  Row(modifier = Modifier.padding(14.dp), verticalAlignment = Alignment.CenterVertically) {
+                    Box(
+                      modifier = Modifier.size(44.dp).clip(RoundedCornerShape(12.dp)).background(SoftLavender),
+                      contentAlignment = Alignment.Center,
+                    ) {
+                      Icon(Icons.AutoMirrored.Rounded.Help, contentDescription = null, tint = RoyalPurple)
+                    }
+                    Spacer(Modifier.width(12.dp))
+                    Column(modifier = Modifier.weight(1f)) {
+                      Text(q.questionText, style = MaterialTheme.typography.titleSmall, color = DarkNavy, maxLines = 2)
+                      Text(
+                        "${subjectMap[q.subjectId]?.name ?: ""} • ${classMap[q.classId]?.name ?: ""}",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = RoyalPurple,
+                      )
+                      Text(
+                        text = if (q.options.isNotEmpty()) "MCQ (${q.options.size} options)" else "Short Q&A",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MutedSlate,
+                      )
+                    }
+                    BadgePill(
+                      text = if (q.isPublished) "Published" else "Draft",
+                      bg = if (q.isPublished) SoftMint else Color(0xFFF1F5F9),
+                      fg = if (q.isPublished) EmeraldGreen else MutedSlate,
+                    )
+                    IconButton(onClick = { onEditQuestion(q) }, enabled = !uiState.isBusy) {
+                      Icon(Icons.Rounded.Edit, contentDescription = "Edit question", tint = ElectricBlue)
+                    }
+                    IconButton(onClick = { deletingQuestion = q }, enabled = !uiState.isBusy) {
+                      Icon(Icons.Rounded.Delete, contentDescription = "Delete question", tint = DangerRed)
                     }
                   }
                 }
@@ -922,6 +1022,7 @@ fun ManageContentScreen(
     ConfirmDeleteDialog(
       title = "Delete Note",
       message = "Delete \"${n.title}\"?",
+      isBusy = uiState.isBusy,
       onConfirm = { onDeleteNote(n); deletingNote = null },
       onDismiss = { deletingNote = null },
     )
@@ -930,8 +1031,18 @@ fun ManageContentScreen(
     ConfirmDeleteDialog(
       title = "Delete Video",
       message = "Delete \"${v.title}\"?",
+      isBusy = uiState.isBusy,
       onConfirm = { onDeleteVideo(v.id); deletingVideo = null },
       onDismiss = { deletingVideo = null },
+    )
+  }
+  deletingQuestion?.let { q ->
+    ConfirmDeleteDialog(
+      title = "Delete Question",
+      message = "Delete this question permanently?",
+      isBusy = uiState.isBusy,
+      onConfirm = { onDeleteQuestion(q.id); deletingQuestion = null },
+      onDismiss = { deletingQuestion = null },
     )
   }
 }

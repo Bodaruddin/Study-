@@ -158,6 +158,20 @@ data class SupabaseAppSettingsDto(
   @Json(name = "welcome_banner_text") val welcomeBannerText: String = "Keep Learning and Achieve More...",
 )
 
+@JsonClass(generateAdapter = true)
+data class SupabaseAdminCreateStudentRequest(
+  @Json(name = "p_email") val email: String,
+  @Json(name = "p_password") val password: String,
+  @Json(name = "p_full_name") val fullName: String,
+  @Json(name = "p_class_id") val classId: String?,
+  @Json(name = "p_is_active") val isActive: Boolean,
+)
+
+@JsonClass(generateAdapter = true)
+data class SupabaseAdminLogoutStudentRequest(
+  @Json(name = "p_student_id") val studentId: String,
+)
+
 interface SupabaseApiService {
   // Auth
   @POST("auth/v1/token?grant_type=password")
@@ -172,11 +186,31 @@ interface SupabaseApiService {
     @Body body: SupabaseRefreshTokenRequest,
   ): Response<SupabaseAuthResponseDto>
 
+  @GET("auth/v1/user")
+  suspend fun getAuthUser(
+    @Header("apikey") apiKey: String,
+    @Header("Authorization") bearer: String,
+  ): Response<SupabaseAuthUserDto>
+
   @POST("auth/v1/signup")
   suspend fun signUpStudentAccount(
     @Header("apikey") apiKey: String,
     @Body body: SupabasePasswordSignInRequest,
   ): Response<SupabaseAuthResponseDto>
+
+  @POST("rest/v1/rpc/admin_create_student")
+  suspend fun adminCreateStudentRpc(
+    @Header("apikey") apiKey: String,
+    @Header("Authorization") bearer: String,
+    @Body body: SupabaseAdminCreateStudentRequest,
+  ): Response<ResponseBody>
+
+  @POST("rest/v1/rpc/admin_logout_student")
+  suspend fun adminLogoutStudentRpc(
+    @Header("apikey") apiKey: String,
+    @Header("Authorization") bearer: String,
+    @Body body: SupabaseAdminLogoutStudentRequest,
+  ): Response<Unit>
 
   @POST("auth/v1/logout")
   suspend fun signOut(

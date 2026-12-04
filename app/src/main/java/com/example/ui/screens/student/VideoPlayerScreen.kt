@@ -1,7 +1,12 @@
 package com.example.ui.screens.student
 
 import android.annotation.SuppressLint
+import android.app.Activity
+import android.content.Context
+import android.content.ContextWrapper
 import android.content.Intent
+import android.content.pm.ActivityInfo
+import android.graphics.Bitmap
 import android.net.Uri
 import android.view.View
 import android.view.ViewGroup
@@ -15,28 +20,40 @@ import android.webkit.WebView
 import android.webkit.WebViewClient
 import android.widget.FrameLayout
 import androidx.activity.compose.BackHandler
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.aspectRatio
+import androidx.compose.foundation.layout.defaultMinSize
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.rounded.ArrowBack
 import androidx.compose.material.icons.rounded.Bookmark
 import androidx.compose.material.icons.rounded.BookmarkBorder
 import androidx.compose.material.icons.rounded.ErrorOutline
+import androidx.compose.material.icons.rounded.Fullscreen
+import androidx.compose.material.icons.rounded.FullscreenExit
 import androidx.compose.material.icons.rounded.OpenInNew
 import androidx.compose.material.icons.rounded.Refresh
+import androidx.compose.material.icons.rounded.ScreenRotation
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.CircularProgressIndicator
@@ -44,11 +61,11 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
-import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableIntStateOf
@@ -61,9 +78,16 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalView
+import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.viewinterop.AndroidView
+import androidx.core.view.WindowCompat
+import androidx.core.view.WindowInsetsCompat
+import androidx.core.view.WindowInsetsControllerCompat
 import com.example.data.model.StudyVideo
 import com.example.data.remote.YouTubeHelper
 import com.example.data.repository.formatDateShort
@@ -79,6 +103,13 @@ import com.example.ui.theme.SlateText
 import com.example.ui.theme.SoftLavender
 import com.example.ui.theme.SoftMint
 import java.net.URLEncoder
+
+private tailrec fun Context.findActivity(): Activity? =
+  when (this) {
+    is Activity -> this
+    is ContextWrapper -> baseContext.findActivity()
+    else -> null
+  }
 
 private class YouTubePlayerBridge(
   private val onReady: () -> Unit,
@@ -106,6 +137,7 @@ fun VideoPlayerScreen(
   onToggleBookmark: () -> Unit,
 ) {
   val context = LocalContext.current
+  val hostView = LocalView.current
   val resolvedVideoId =
     remember(video.id, video.youtubeVideoId, video.youtubeUrl) {
       video.youtubeVideoId.takeIf { it.length == 11 }
@@ -122,17 +154,47 @@ fun VideoPlayerScreen(
   var webViewRef by remember { mutableStateOf<WebView?>(null) }
   var fullscreenView by remember { mutableStateOf<View?>(null) }
   var fullscreenCallback by remember { mutableStateOf<WebChromeClient.CustomViewCallback?>(null) }
+  var isAppFullscreen by remember { mutableStateOf(false) }
+  var isLandscapeLocked by remember { mutableStateOf(false) }
 
-  if (fullscreenView != null) {
-    BackHandler {
+  val isAnyFullscreen = isAppFullscreen || fullscreenView != null
+
+  LaunchedEffect(isAnyFullscreen, isLandscapeLocked) {
+    val activity = context.findActivity() ?: return@LaunchedEffect
+    val controller = WindowCompat.getInsetsController(activity.window, hostView)
+    controller.systemBarsBehavior =
+      WindowInsetsControllerCompat.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE
+    if (isAnyFullscreen) {
+      controller.hide(WindowInsetsCompat.Type.systemBars())
+      activity.requestedOrientation =
+        if (isLandscapeLocked) {
+          ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE
+        } else {
+          ActivityInfo.SCREEN_ORIENTATION_UNSPECIFIED
+        }
+    } else {
+      controller.show(WindowInsetsCompat.Type.systemBars())
+      activity.requestedOrientation = ActivityInfo.SCREEN_ORIENTATION_UNSPECIFIED
+    }
+  }
+
+  BackHandler(enabled = isAnyFullscreen) {
+    if (fullscreenView != null) {
       fullscreenCallback?.onCustomViewHidden()
       fullscreenView = null
       fullscreenCallback = null
     }
+    isAppFullscreen = false
+    isLandscapeLocked = false
   }
 
   DisposableEffect(Unit) {
     onDispose {
+      context.findActivity()?.let { activity ->
+        val controller = WindowCompat.getInsetsController(activity.window, hostView)
+        controller.show(WindowInsetsCompat.Type.systemBars())
+        activity.requestedOrientation = ActivityInfo.SCREEN_ORIENTATION_UNSPECIFIED
+      }
       fullscreenCallback?.onCustomViewHidden()
       fullscreenView = null
       fullscreenCallback = null
@@ -147,14 +209,27 @@ fun VideoPlayerScreen(
 
   Box(modifier = Modifier.fillMaxSize()) {
     StudyHubPastelBackground {
-      Scaffold(
-        containerColor = Color.Transparent,
-        topBar = {
+      Column(
+        modifier =
+          Modifier.fillMaxSize()
+            .then(if (isAppFullscreen) Modifier.background(Color.Black) else Modifier)
+      ) {
+        if (!isAppFullscreen) {
           SubScreenTopBar(
             title = video.title,
             subtitle = subjectName,
             onBackClick = onBack,
             actions = {
+              IconButton(
+                onClick = { isAppFullscreen = true },
+                modifier = Modifier.testTag("video_fullscreen_top_button"),
+              ) {
+                Icon(
+                  imageVector = Icons.Rounded.Fullscreen,
+                  contentDescription = "Full screen",
+                  tint = DarkNavy,
+                )
+              }
               IconButton(onClick = onToggleBookmark) {
                 Icon(
                   imageVector = if (isBookmarked) Icons.Rounded.Bookmark else Icons.Rounded.BookmarkBorder,
@@ -164,24 +239,77 @@ fun VideoPlayerScreen(
               }
             },
           )
-        },
-      ) { padding ->
-        Column(
-          modifier =
-            Modifier.fillMaxSize()
-              .padding(padding)
-              .verticalScroll(rememberScrollState())
-              .padding(16.dp),
-          verticalArrangement = Arrangement.spacedBy(16.dp),
-        ) {
-          // In-App YouTube Player Container
-          Box(
+        } else {
+          Row(
             modifier =
               Modifier.fillMaxWidth()
-                .aspectRatio(16f / 9f)
-                .shadow(10.dp, RoundedCornerShape(20.dp))
-                .clip(RoundedCornerShape(20.dp))
-                .background(Color(0xFF0F172A)),
+                .background(Color(0xFF0B0F19))
+                .statusBarsPadding()
+                .padding(horizontal = 8.dp, vertical = 4.dp),
+            verticalAlignment = Alignment.CenterVertically,
+          ) {
+            IconButton(
+              onClick = {
+                isAppFullscreen = false
+                isLandscapeLocked = false
+              },
+              modifier = Modifier.testTag("exit_fullscreen_back_button"),
+            ) {
+              Icon(
+                imageVector = Icons.AutoMirrored.Rounded.ArrowBack,
+                contentDescription = "Exit full screen",
+                tint = PureWhite,
+              )
+            }
+            Text(
+              text = video.title,
+              style = MaterialTheme.typography.titleSmall,
+              color = PureWhite,
+              maxLines = 1,
+              overflow = TextOverflow.Ellipsis,
+              modifier = Modifier.weight(1f),
+            )
+            IconButton(
+              onClick = { isLandscapeLocked = !isLandscapeLocked },
+              modifier = Modifier.testTag("fullscreen_rotate_button"),
+            ) {
+              Icon(
+                imageVector = Icons.Rounded.ScreenRotation,
+                contentDescription = if (isLandscapeLocked) "Switch to vertical" else "Switch to landscape",
+                tint = PureWhite,
+              )
+            }
+            IconButton(
+              onClick = {
+                isAppFullscreen = false
+                isLandscapeLocked = false
+              },
+              modifier = Modifier.testTag("exit_fullscreen_button"),
+            ) {
+              Icon(
+                imageVector = Icons.Rounded.FullscreenExit,
+                contentDescription = "Exit full screen",
+                tint = PureWhite,
+              )
+            }
+          }
+        }
+
+        val playerModifier =
+          if (isAppFullscreen) {
+            Modifier.weight(1f).fillMaxWidth().background(Color.Black)
+          } else {
+            Modifier.fillMaxWidth()
+              .padding(horizontal = 16.dp, vertical = 8.dp)
+              .aspectRatio(16f / 9f)
+              .shadow(10.dp, RoundedCornerShape(20.dp))
+              .clip(RoundedCornerShape(20.dp))
+              .background(Color(0xFF0F172A))
+          }
+
+        key("yt_player_host") {
+          Box(
+            modifier = playerModifier,
             contentAlignment = Alignment.Center,
           ) {
             if (playerErrorCode == null && networkErrorDetail == null) {
@@ -206,6 +334,11 @@ fun VideoPlayerScreen(
                       settings.mixedContentMode = WebSettings.MIXED_CONTENT_NEVER_ALLOW
                       webChromeClient =
                         object : WebChromeClient() {
+                          override fun getDefaultVideoPoster(): Bitmap =
+                            Bitmap.createBitmap(1, 1, Bitmap.Config.ARGB_8888).apply {
+                              eraseColor(android.graphics.Color.parseColor("#0F172A"))
+                            }
+
                           override fun onShowCustomView(view: View?, callback: CustomViewCallback?) {
                             if (view == null) return
                             fullscreenCallback?.onCustomViewHidden()
@@ -344,27 +477,82 @@ fun VideoPlayerScreen(
               }
             }
           }
+        }
 
-          // Video Metadata Card
-          Surface(
-            modifier = Modifier.fillMaxWidth().shadow(6.dp, RoundedCornerShape(20.dp)),
-            shape = RoundedCornerShape(20.dp),
-            color = PureWhite,
+        if (!isAppFullscreen) {
+          Column(
+            modifier =
+              Modifier.weight(1f)
+                .fillMaxWidth()
+                .verticalScroll(rememberScrollState())
+                .padding(horizontal = 16.dp, vertical = 10.dp)
+                .navigationBarsPadding(),
+            verticalArrangement = Arrangement.spacedBy(14.dp),
           ) {
-            Column(modifier = Modifier.padding(18.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-              Text(video.title, style = MaterialTheme.typography.titleLarge, color = DarkNavy)
-              Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
-                BadgePill(text = subjectName, bg = SoftLavender, fg = RoyalPurple)
-                if (video.durationText.isNotBlank()) {
-                  BadgePill(text = video.durationText, bg = SoftMint, fg = EmeraldGreen)
+            // Fullscreen & Orientation Controls
+            Row(
+              modifier = Modifier.fillMaxWidth(),
+              horizontalArrangement = Arrangement.spacedBy(10.dp),
+            ) {
+              Button(
+                onClick = {
+                  isLandscapeLocked = false
+                  isAppFullscreen = true
+                },
+                shape = RoundedCornerShape(14.dp),
+                colors = ButtonDefaults.buttonColors(containerColor = RoyalPurple),
+                contentPadding = PaddingValues(horizontal = 14.dp, vertical = 10.dp),
+                modifier =
+                  Modifier.weight(1f)
+                    .defaultMinSize(minHeight = 48.dp)
+                    .testTag("video_fullscreen_button"),
+              ) {
+                Icon(Icons.Rounded.Fullscreen, contentDescription = null, modifier = Modifier.size(20.dp))
+                Spacer(Modifier.width(6.dp))
+                Text("Full Screen", fontWeight = FontWeight.SemiBold, maxLines = 1)
+              }
+
+              OutlinedButton(
+                onClick = {
+                  isLandscapeLocked = true
+                  isAppFullscreen = true
+                },
+                shape = RoundedCornerShape(14.dp),
+                border = BorderStroke(1.dp, RoyalPurple.copy(alpha = 0.4f)),
+                colors = ButtonDefaults.outlinedButtonColors(contentColor = RoyalPurple),
+                contentPadding = PaddingValues(horizontal = 14.dp, vertical = 10.dp),
+                modifier =
+                  Modifier.weight(1f)
+                    .defaultMinSize(minHeight = 48.dp)
+                    .testTag("video_landscape_button"),
+              ) {
+                Icon(Icons.Rounded.ScreenRotation, contentDescription = null, modifier = Modifier.size(19.dp))
+                Spacer(Modifier.width(6.dp))
+                Text("Landscape", fontWeight = FontWeight.SemiBold, maxLines = 1)
+              }
+            }
+
+            // Video Metadata Card
+            Surface(
+              modifier = Modifier.fillMaxWidth().shadow(6.dp, RoundedCornerShape(20.dp)),
+              shape = RoundedCornerShape(20.dp),
+              color = PureWhite,
+            ) {
+              Column(modifier = Modifier.padding(18.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Text(video.title, style = MaterialTheme.typography.titleLarge, color = DarkNavy)
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
+                  BadgePill(text = subjectName, bg = SoftLavender, fg = RoyalPurple)
+                  if (video.durationText.isNotBlank()) {
+                    BadgePill(text = video.durationText, bg = SoftMint, fg = EmeraldGreen)
+                  }
+                  Text(formatDateShort(video.createdAtMillis), style = MaterialTheme.typography.labelSmall, color = MutedSlate)
                 }
-                Text(formatDateShort(video.createdAtMillis), style = MaterialTheme.typography.labelSmall, color = MutedSlate)
-              }
-              if (chapterTitle.isNotBlank()) {
-                Text("Chapter: $chapterTitle", style = MaterialTheme.typography.labelLarge, color = RoyalPurple)
-              }
-              if (video.description.isNotBlank()) {
-                Text(video.description, style = MaterialTheme.typography.bodyMedium, color = SlateText)
+                if (chapterTitle.isNotBlank()) {
+                  Text("Chapter: $chapterTitle", style = MaterialTheme.typography.labelLarge, color = RoyalPurple)
+                }
+                if (video.description.isNotBlank()) {
+                  Text(video.description, style = MaterialTheme.typography.bodyMedium, color = SlateText)
+                }
               }
             }
           }
@@ -372,24 +560,76 @@ fun VideoPlayerScreen(
       }
     }
 
-    // Fullscreen overlay when user taps fullscreen inside the YouTube player
+    // Native WebChromeClient fullscreen overlay when YouTube's built-in fullscreen icon is tapped
     fullscreenView?.let { customView ->
-      AndroidView(
-        factory = { ctx ->
-          FrameLayout(ctx).apply {
-            setBackgroundColor(android.graphics.Color.BLACK)
-            (customView.parent as? ViewGroup)?.removeView(customView)
-            addView(
-              customView,
-              FrameLayout.LayoutParams(
-                FrameLayout.LayoutParams.MATCH_PARENT,
-                FrameLayout.LayoutParams.MATCH_PARENT,
-              ),
-            )
+      key(customView) {
+        Box(modifier = Modifier.fillMaxSize().background(Color.Black)) {
+          AndroidView(
+            factory = { ctx ->
+              FrameLayout(ctx).apply {
+                setBackgroundColor(android.graphics.Color.BLACK)
+                (customView.parent as? ViewGroup)?.removeView(customView)
+                addView(
+                  customView,
+                  FrameLayout.LayoutParams(
+                    FrameLayout.LayoutParams.MATCH_PARENT,
+                    FrameLayout.LayoutParams.MATCH_PARENT,
+                  ),
+                )
+              }
+            },
+            modifier = Modifier.fillMaxSize(),
+          )
+
+          Row(
+            modifier =
+              Modifier.align(Alignment.TopEnd)
+                .statusBarsPadding()
+                .padding(12.dp),
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+          ) {
+            Box(
+              modifier =
+                Modifier.size(48.dp)
+                  .clip(CircleShape)
+                  .background(Color(0xAA0F172A))
+                  .border(1.dp, PureWhite.copy(alpha = 0.25f), CircleShape)
+                  .clickable { isLandscapeLocked = !isLandscapeLocked }
+                  .testTag("custom_fullscreen_rotate_button"),
+              contentAlignment = Alignment.Center,
+            ) {
+              Icon(
+                imageVector = Icons.Rounded.ScreenRotation,
+                contentDescription = if (isLandscapeLocked) "Switch to vertical" else "Switch to landscape",
+                tint = PureWhite,
+                modifier = Modifier.size(20.dp),
+              )
+            }
+            Box(
+              modifier =
+                Modifier.size(48.dp)
+                  .clip(CircleShape)
+                  .background(Color(0xAA0F172A))
+                  .border(1.dp, PureWhite.copy(alpha = 0.25f), CircleShape)
+                  .clickable {
+                    fullscreenCallback?.onCustomViewHidden()
+                    fullscreenView = null
+                    fullscreenCallback = null
+                    isLandscapeLocked = false
+                  }
+                  .testTag("custom_fullscreen_exit_button"),
+              contentAlignment = Alignment.Center,
+            ) {
+              Icon(
+                imageVector = Icons.Rounded.FullscreenExit,
+                contentDescription = "Exit full screen",
+                tint = PureWhite,
+                modifier = Modifier.size(22.dp),
+              )
+            }
           }
-        },
-        modifier = Modifier.fillMaxSize(),
-      )
+        }
+      }
     }
   }
 }
@@ -414,8 +654,8 @@ private fun buildYouTubeEmbedHtml(videoId: String, appOrigin: String): String {
         id="ytplayer"
         src="$embedSrc"
         referrerpolicy="strict-origin-when-cross-origin"
-        allow="accelerometer; autoplay; clipboard-write; encrypted-media; gyroscope; picture-in-picture; web-share"
-        allowfullscreen
+        allow="accelerometer; autoplay; clipboard-write; encrypted-media; gyroscope; picture-in-picture; web-share; fullscreen"
+        allowfullscreen="allowfullscreen"
         onload="if (window.StudyHubPlayer) window.StudyHubPlayer.notifyReady();">
       </iframe>
       <script src="https://www.youtube.com/iframe_api"></script>

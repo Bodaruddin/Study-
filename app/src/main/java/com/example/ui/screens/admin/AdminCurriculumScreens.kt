@@ -31,6 +31,7 @@ import androidx.compose.material.icons.rounded.Folder
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.ExposedDropdownMenuBox
@@ -39,6 +40,7 @@ import androidx.compose.material3.FilterChip
 import androidx.compose.material3.FloatingActionButton
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
+import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.MenuAnchorType
 import androidx.compose.material3.OutlinedTextField
@@ -95,7 +97,7 @@ fun ClassManagementScreen(
       topBar = { SubScreenTopBar(title = "Class Management", subtitle = "${classes.size} classes", onBackClick = onBack) },
       floatingActionButton = {
         FloatingActionButton(
-          onClick = { showDialog = true },
+          onClick = { if (!uiState.isBusy) showDialog = true },
           containerColor = RoyalPurple,
           contentColor = PureWhite,
         ) {
@@ -103,53 +105,58 @@ fun ClassManagementScreen(
         }
       },
     ) { padding ->
-      LazyColumn(
-        modifier = Modifier.fillMaxSize().padding(padding),
-        contentPadding = PaddingValues(16.dp),
-        verticalArrangement = Arrangement.spacedBy(12.dp),
-      ) {
-        if (classes.isEmpty()) {
-          item {
-            EmptyStateCard(
-              icon = Icons.Rounded.Class,
-              title = "No classes yet",
-              message = "Create your first class (e.g., Class 10, Class 12) to organize subjects and students.",
-              actionLabel = "Add Class",
-              onAction = { showDialog = true },
-            )
-          }
-        } else {
-          items(classes, key = { it.id }) { cls ->
-            Surface(
-              modifier = Modifier.fillMaxWidth().shadow(6.dp, RoundedCornerShape(18.dp)),
-              shape = RoundedCornerShape(18.dp),
-              color = PureWhite,
-            ) {
-              Row(modifier = Modifier.padding(14.dp), verticalAlignment = Alignment.CenterVertically) {
-                Box(
-                  modifier = Modifier.size(44.dp).clip(RoundedCornerShape(14.dp)).background(SoftLavender),
-                  contentAlignment = Alignment.Center,
-                ) {
-                  Icon(Icons.Rounded.Class, contentDescription = null, tint = RoyalPurple)
-                }
-                Spacer(Modifier.width(12.dp))
-                Column(modifier = Modifier.weight(1f)) {
-                  Text(cls.name, style = MaterialTheme.typography.titleMedium, color = DarkNavy)
-                  if (cls.description.isNotBlank()) {
-                    Text(cls.description, style = MaterialTheme.typography.bodySmall, color = MutedSlate)
+      Column(modifier = Modifier.fillMaxSize().padding(padding)) {
+        if (uiState.isBusy) {
+          LinearProgressIndicator(modifier = Modifier.fillMaxWidth(), color = RoyalPurple)
+        }
+        LazyColumn(
+          modifier = Modifier.fillMaxSize(),
+          contentPadding = PaddingValues(16.dp),
+          verticalArrangement = Arrangement.spacedBy(12.dp),
+        ) {
+          if (classes.isEmpty()) {
+            item {
+              EmptyStateCard(
+                icon = Icons.Rounded.Class,
+                title = "No classes yet",
+                message = "Create your first class (e.g., Class 10, Class 12) to organize subjects and students.",
+                actionLabel = "Add Class",
+                onAction = { if (!uiState.isBusy) showDialog = true },
+              )
+            }
+          } else {
+            items(classes, key = { it.id }) { cls ->
+              Surface(
+                modifier = Modifier.fillMaxWidth().shadow(6.dp, RoundedCornerShape(18.dp)),
+                shape = RoundedCornerShape(18.dp),
+                color = PureWhite,
+              ) {
+                Row(modifier = Modifier.padding(14.dp), verticalAlignment = Alignment.CenterVertically) {
+                  Box(
+                    modifier = Modifier.size(44.dp).clip(RoundedCornerShape(14.dp)).background(SoftLavender),
+                    contentAlignment = Alignment.Center,
+                  ) {
+                    Icon(Icons.Rounded.Class, contentDescription = null, tint = RoyalPurple)
                   }
-                }
-                IconButton(onClick = { editingClass = cls }) {
-                  Icon(Icons.Rounded.Edit, contentDescription = "Edit", tint = ElectricBlue)
-                }
-                IconButton(onClick = { deletingClass = cls }) {
-                  Icon(Icons.Rounded.Delete, contentDescription = "Delete", tint = DangerRed)
+                  Spacer(Modifier.width(12.dp))
+                  Column(modifier = Modifier.weight(1f)) {
+                    Text(cls.name, style = MaterialTheme.typography.titleMedium, color = DarkNavy)
+                    if (cls.description.isNotBlank()) {
+                      Text(cls.description, style = MaterialTheme.typography.bodySmall, color = MutedSlate)
+                    }
+                  }
+                  IconButton(onClick = { editingClass = cls }, enabled = !uiState.isBusy) {
+                    Icon(Icons.Rounded.Edit, contentDescription = "Edit", tint = ElectricBlue)
+                  }
+                  IconButton(onClick = { deletingClass = cls }, enabled = !uiState.isBusy) {
+                    Icon(Icons.Rounded.Delete, contentDescription = "Delete", tint = DangerRed)
+                  }
                 }
               }
             }
           }
+          item { Spacer(Modifier.height(72.dp)) }
         }
-        item { Spacer(Modifier.height(72.dp)) }
       }
     }
   }
@@ -158,6 +165,7 @@ fun ClassManagementScreen(
     ClassDialog(
       existing = editingClass,
       defaultOrder = classes.size + 1,
+      isBusy = uiState.isBusy,
       onSave = { name, desc, order ->
         onSaveClass(editingClass?.id, name, desc, order) {
           showDialog = false
@@ -172,6 +180,7 @@ fun ClassManagementScreen(
     ConfirmDeleteDialog(
       title = "Delete Class",
       message = "Delete \"${cls.name}\" and all its subjects/chapters?",
+      isBusy = uiState.isBusy,
       onConfirm = { onDeleteClass(cls.id); deletingClass = null },
       onDismiss = { deletingClass = null },
     )
@@ -182,6 +191,7 @@ fun ClassManagementScreen(
 private fun ClassDialog(
   existing: StudyClass?,
   defaultOrder: Int,
+  isBusy: Boolean,
   onSave: (String, String, Int) -> Unit,
   onDismiss: () -> Unit,
 ) {
@@ -190,15 +200,16 @@ private fun ClassDialog(
   var sortOrder by remember { mutableStateOf((existing?.sortOrder ?: defaultOrder).toString()) }
 
   AlertDialog(
-    onDismissRequest = onDismiss,
+    onDismissRequest = { if (!isBusy) onDismiss() },
     title = { Text(if (existing == null) "Add Class" else "Edit Class") },
     text = {
       Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-        OutlinedTextField(value = name, onValueChange = { name = it }, label = { Text("Class Name (e.g. Class 10)") }, singleLine = true, modifier = Modifier.fillMaxWidth())
-        OutlinedTextField(value = description, onValueChange = { description = it }, label = { Text("Description (optional)") }, modifier = Modifier.fillMaxWidth())
+        OutlinedTextField(value = name, onValueChange = { name = it }, enabled = !isBusy, label = { Text("Class Name (e.g. Class 10)") }, singleLine = true, modifier = Modifier.fillMaxWidth())
+        OutlinedTextField(value = description, onValueChange = { description = it }, enabled = !isBusy, label = { Text("Description (optional)") }, modifier = Modifier.fillMaxWidth())
         OutlinedTextField(
           value = sortOrder,
           onValueChange = { sortOrder = it.filter { ch -> ch.isDigit() } },
+          enabled = !isBusy,
           label = { Text("Display Order") },
           keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
           singleLine = true,
@@ -209,10 +220,19 @@ private fun ClassDialog(
     confirmButton = {
       Button(
         onClick = { onSave(name, description, sortOrder.toIntOrNull() ?: defaultOrder) },
+        enabled = !isBusy,
         colors = ButtonDefaults.buttonColors(containerColor = RoyalPurple),
-      ) { Text("Save", color = PureWhite) }
+      ) {
+        if (isBusy) {
+          CircularProgressIndicator(modifier = Modifier.size(16.dp), strokeWidth = 2.dp, color = PureWhite)
+          Spacer(Modifier.width(8.dp))
+          Text("Saving...", color = PureWhite)
+        } else {
+          Text("Save", color = PureWhite)
+        }
+      }
     },
-    dismissButton = { TextButton(onClick = onDismiss) { Text("Cancel") } },
+    dismissButton = { TextButton(onClick = onDismiss, enabled = !isBusy) { Text("Cancel") } },
   )
 }
 
@@ -250,7 +270,7 @@ fun SubjectManagementScreen(
       topBar = { SubScreenTopBar(title = "Subject Management", subtitle = "${subjects.size} subjects", onBackClick = onBack) },
       floatingActionButton = {
         FloatingActionButton(
-          onClick = { showDialog = true },
+          onClick = { if (!uiState.isBusy) showDialog = true },
           containerColor = RoyalPurple,
           contentColor = PureWhite,
         ) {
@@ -258,80 +278,85 @@ fun SubjectManagementScreen(
         }
       },
     ) { padding ->
-      LazyColumn(
-        modifier = Modifier.fillMaxSize().padding(padding),
-        contentPadding = PaddingValues(16.dp),
-        verticalArrangement = Arrangement.spacedBy(12.dp),
-      ) {
-        if (classes.isNotEmpty()) {
-          item {
-            LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-              item {
-                FilterChip(
-                  selected = selectedClassFilter == null,
-                  onClick = { selectedClassFilter = null },
-                  label = { Text("All Classes") },
-                )
-              }
-              items(classes, key = { it.id }) { cls ->
-                FilterChip(
-                  selected = selectedClassFilter == cls.id,
-                  onClick = { selectedClassFilter = cls.id },
-                  label = { Text(cls.name) },
-                )
+      Column(modifier = Modifier.fillMaxSize().padding(padding)) {
+        if (uiState.isBusy) {
+          LinearProgressIndicator(modifier = Modifier.fillMaxWidth(), color = RoyalPurple)
+        }
+        LazyColumn(
+          modifier = Modifier.fillMaxSize(),
+          contentPadding = PaddingValues(16.dp),
+          verticalArrangement = Arrangement.spacedBy(12.dp),
+        ) {
+          if (classes.isNotEmpty()) {
+            item {
+              LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                item {
+                  FilterChip(
+                    selected = selectedClassFilter == null,
+                    onClick = { selectedClassFilter = null },
+                    label = { Text("All Classes") },
+                  )
+                }
+                items(classes, key = { it.id }) { cls ->
+                  FilterChip(
+                    selected = selectedClassFilter == cls.id,
+                    onClick = { selectedClassFilter = cls.id },
+                    label = { Text(cls.name) },
+                  )
+                }
               }
             }
           }
-        }
 
-        if (classes.isEmpty()) {
-          item {
-            EmptyStateCard(
-              icon = Icons.Rounded.Class,
-              title = "Create a Class first",
-              message = "Subjects belong to a Class. Add at least one Class in Class Management first.",
-            )
-          }
-        } else if (filtered.isEmpty()) {
-          item {
-            EmptyStateCard(
-              icon = Icons.Rounded.Book,
-              title = "No subjects yet",
-              message = "Add subjects like Mathematics, Science, or English with vibrant colors.",
-              actionLabel = "Add Subject",
-              onAction = { showDialog = true },
-            )
-          }
-        } else {
-          items(filtered, key = { it.id }) { sub ->
-            Surface(
-              modifier = Modifier.fillMaxWidth().shadow(6.dp, RoundedCornerShape(18.dp)),
-              shape = RoundedCornerShape(18.dp),
-              color = PureWhite,
-            ) {
-              Row(modifier = Modifier.padding(14.dp), verticalAlignment = Alignment.CenterVertically) {
-                Box(
-                  modifier = Modifier.size(46.dp).clip(RoundedCornerShape(14.dp)).background(subjectGradientForKey(sub.colorKey)),
-                  contentAlignment = Alignment.Center,
-                ) {
-                  Icon(SubjectIconForKey(sub.iconKey), contentDescription = null, tint = PureWhite)
-                }
-                Spacer(Modifier.width(12.dp))
-                Column(modifier = Modifier.weight(1f)) {
-                  Text(sub.name, style = MaterialTheme.typography.titleMedium, color = DarkNavy)
-                  Text(classMap[sub.classId]?.name ?: "", style = MaterialTheme.typography.bodySmall, color = RoyalPurple)
-                }
-                IconButton(onClick = { editingSubject = sub }) {
-                  Icon(Icons.Rounded.Edit, contentDescription = "Edit", tint = ElectricBlue)
-                }
-                IconButton(onClick = { deletingSubject = sub }) {
-                  Icon(Icons.Rounded.Delete, contentDescription = "Delete", tint = DangerRed)
+          if (classes.isEmpty()) {
+            item {
+              EmptyStateCard(
+                icon = Icons.Rounded.Class,
+                title = "Create a Class first",
+                message = "Subjects belong to a Class. Add at least one Class in Class Management first.",
+              )
+            }
+          } else if (filtered.isEmpty()) {
+            item {
+              EmptyStateCard(
+                icon = Icons.Rounded.Book,
+                title = "No subjects yet",
+                message = "Add subjects like Mathematics, Science, or English with vibrant colors.",
+                actionLabel = "Add Subject",
+                onAction = { if (!uiState.isBusy) showDialog = true },
+              )
+            }
+          } else {
+            items(filtered, key = { it.id }) { sub ->
+              Surface(
+                modifier = Modifier.fillMaxWidth().shadow(6.dp, RoundedCornerShape(18.dp)),
+                shape = RoundedCornerShape(18.dp),
+                color = PureWhite,
+              ) {
+                Row(modifier = Modifier.padding(14.dp), verticalAlignment = Alignment.CenterVertically) {
+                  Box(
+                    modifier = Modifier.size(46.dp).clip(RoundedCornerShape(14.dp)).background(subjectGradientForKey(sub.colorKey)),
+                    contentAlignment = Alignment.Center,
+                  ) {
+                    Icon(SubjectIconForKey(sub.iconKey), contentDescription = null, tint = PureWhite)
+                  }
+                  Spacer(Modifier.width(12.dp))
+                  Column(modifier = Modifier.weight(1f)) {
+                    Text(sub.name, style = MaterialTheme.typography.titleMedium, color = DarkNavy)
+                    Text(classMap[sub.classId]?.name ?: "", style = MaterialTheme.typography.bodySmall, color = RoyalPurple)
+                  }
+                  IconButton(onClick = { editingSubject = sub }, enabled = !uiState.isBusy) {
+                    Icon(Icons.Rounded.Edit, contentDescription = "Edit", tint = ElectricBlue)
+                  }
+                  IconButton(onClick = { deletingSubject = sub }, enabled = !uiState.isBusy) {
+                    Icon(Icons.Rounded.Delete, contentDescription = "Delete", tint = DangerRed)
+                  }
                 }
               }
             }
           }
+          item { Spacer(Modifier.height(72.dp)) }
         }
-        item { Spacer(Modifier.height(72.dp)) }
       }
     }
   }
@@ -340,6 +365,7 @@ fun SubjectManagementScreen(
     SubjectDialog(
       existing = editingSubject,
       classes = classes,
+      isBusy = uiState.isBusy,
       onSave = { classId, name, iconKey, colorKey, desc ->
         onSaveSubject(editingSubject?.id, classId, name, iconKey, colorKey, desc) {
           showDialog = false
@@ -354,6 +380,7 @@ fun SubjectManagementScreen(
     ConfirmDeleteDialog(
       title = "Delete Subject",
       message = "Delete \"${sub.name}\" and all its chapters?",
+      isBusy = uiState.isBusy,
       onConfirm = { onDeleteSubject(sub.id); deletingSubject = null },
       onDismiss = { deletingSubject = null },
     )
@@ -365,6 +392,7 @@ fun SubjectManagementScreen(
 private fun SubjectDialog(
   existing: Subject?,
   classes: List<StudyClass>,
+  isBusy: Boolean,
   onSave: (String, String, String, String, String) -> Unit,
   onDismiss: () -> Unit,
 ) {
@@ -379,16 +407,17 @@ private fun SubjectDialog(
   val colorKeys = listOf("blue", "green", "purple", "orange", "cyan", "pink")
 
   AlertDialog(
-    onDismissRequest = onDismiss,
+    onDismissRequest = { if (!isBusy) onDismiss() },
     title = { Text(if (existing == null) "Add Subject" else "Edit Subject") },
     text = {
       Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-        ExposedDropdownMenuBox(expanded = classExpanded, onExpandedChange = { classExpanded = !classExpanded }) {
+        ExposedDropdownMenuBox(expanded = classExpanded && !isBusy, onExpandedChange = { if (!isBusy) classExpanded = !classExpanded }) {
           val clsName = classes.firstOrNull { it.id == selectedClassId }?.name ?: "Select Class"
           OutlinedTextField(
             value = clsName,
             onValueChange = {},
             readOnly = true,
+            enabled = !isBusy,
             label = { Text("Class") },
             trailingIcon = { ExposedDropdownMenuDefaults.TrailingIcon(expanded = classExpanded) },
             modifier = Modifier.fillMaxWidth().menuAnchor(MenuAnchorType.PrimaryNotEditable),
@@ -399,8 +428,8 @@ private fun SubjectDialog(
             }
           }
         }
-        OutlinedTextField(value = name, onValueChange = { name = it }, label = { Text("Subject Name") }, singleLine = true, modifier = Modifier.fillMaxWidth())
-        OutlinedTextField(value = description, onValueChange = { description = it }, label = { Text("Description (optional)") }, modifier = Modifier.fillMaxWidth())
+        OutlinedTextField(value = name, onValueChange = { name = it }, enabled = !isBusy, label = { Text("Subject Name") }, singleLine = true, modifier = Modifier.fillMaxWidth())
+        OutlinedTextField(value = description, onValueChange = { description = it }, enabled = !isBusy, label = { Text("Description (optional)") }, modifier = Modifier.fillMaxWidth())
         Text("Icon", style = MaterialTheme.typography.labelLarge, color = DarkNavy)
         LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
           items(iconKeys) { key ->
@@ -410,7 +439,7 @@ private fun SubjectDialog(
                 Modifier.size(40.dp)
                   .clip(RoundedCornerShape(10.dp))
                   .background(if (selected) RoyalPurple else SoftLavender)
-                  .clickable { iconKey = key },
+                  .clickable(enabled = !isBusy) { iconKey = key },
               contentAlignment = Alignment.Center,
             ) {
               Icon(SubjectIconForKey(key), contentDescription = key, tint = if (selected) PureWhite else RoyalPurple)
@@ -427,7 +456,7 @@ private fun SubjectDialog(
                   .clip(CircleShape)
                   .background(subjectGradientForKey(key))
                   .then(if (selected) Modifier.border(3.dp, DarkNavy, CircleShape) else Modifier)
-                  .clickable { colorKey = key }
+                  .clickable(enabled = !isBusy) { colorKey = key }
             )
           }
         }
@@ -436,10 +465,19 @@ private fun SubjectDialog(
     confirmButton = {
       Button(
         onClick = { onSave(selectedClassId, name, iconKey, colorKey, description) },
+        enabled = !isBusy,
         colors = ButtonDefaults.buttonColors(containerColor = RoyalPurple),
-      ) { Text("Save", color = PureWhite) }
+      ) {
+        if (isBusy) {
+          CircularProgressIndicator(modifier = Modifier.size(16.dp), strokeWidth = 2.dp, color = PureWhite)
+          Spacer(Modifier.width(8.dp))
+          Text("Saving...", color = PureWhite)
+        } else {
+          Text("Save", color = PureWhite)
+        }
+      }
     },
-    dismissButton = { TextButton(onClick = onDismiss) { Text("Cancel") } },
+    dismissButton = { TextButton(onClick = onDismiss, enabled = !isBusy) { Text("Cancel") } },
   )
 }
 
@@ -479,7 +517,7 @@ fun ChapterManagementScreen(
       topBar = { SubScreenTopBar(title = "Chapter Management", subtitle = "${chapters.size} chapters", onBackClick = onBack) },
       floatingActionButton = {
         FloatingActionButton(
-          onClick = { showDialog = true },
+          onClick = { if (!uiState.isBusy) showDialog = true },
           containerColor = RoyalPurple,
           contentColor = PureWhite,
         ) {
@@ -487,74 +525,79 @@ fun ChapterManagementScreen(
         }
       },
     ) { padding ->
-      LazyColumn(
-        modifier = Modifier.fillMaxSize().padding(padding),
-        contentPadding = PaddingValues(16.dp),
-        verticalArrangement = Arrangement.spacedBy(12.dp),
-      ) {
-        if (subjects.isNotEmpty()) {
-          item {
-            LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-              item {
-                FilterChip(selected = selectedSubjectFilter == null, onClick = { selectedSubjectFilter = null }, label = { Text("All Subjects") })
-              }
-              items(subjects, key = { it.id }) { sub ->
-                FilterChip(selected = selectedSubjectFilter == sub.id, onClick = { selectedSubjectFilter = sub.id }, label = { Text(sub.name) })
+      Column(modifier = Modifier.fillMaxSize().padding(padding)) {
+        if (uiState.isBusy) {
+          LinearProgressIndicator(modifier = Modifier.fillMaxWidth(), color = RoyalPurple)
+        }
+        LazyColumn(
+          modifier = Modifier.fillMaxSize(),
+          contentPadding = PaddingValues(16.dp),
+          verticalArrangement = Arrangement.spacedBy(12.dp),
+        ) {
+          if (subjects.isNotEmpty()) {
+            item {
+              LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                item {
+                  FilterChip(selected = selectedSubjectFilter == null, onClick = { selectedSubjectFilter = null }, label = { Text("All Subjects") })
+                }
+                items(subjects, key = { it.id }) { sub ->
+                  FilterChip(selected = selectedSubjectFilter == sub.id, onClick = { selectedSubjectFilter = sub.id }, label = { Text(sub.name) })
+                }
               }
             }
           }
-        }
 
-        if (subjects.isEmpty()) {
-          item {
-            EmptyStateCard(
-              icon = Icons.Rounded.Book,
-              title = "Add a Subject first",
-              message = "Chapters belong to a Subject. Create at least one Subject before adding chapters.",
-            )
-          }
-        } else if (filtered.isEmpty()) {
-          item {
-            EmptyStateCard(
-              icon = Icons.Rounded.Folder,
-              title = "No chapters yet",
-              message = "Organize notes and videos into numbered chapters.",
-              actionLabel = "Add Chapter",
-              onAction = { showDialog = true },
-            )
-          }
-        } else {
-          items(filtered, key = { it.id }) { ch ->
-            val sub = subjectMap[ch.subjectId]
-            val cls = classMap[ch.classId]
-            Surface(
-              modifier = Modifier.fillMaxWidth().shadow(6.dp, RoundedCornerShape(18.dp)),
-              shape = RoundedCornerShape(18.dp),
-              color = PureWhite,
-            ) {
-              Row(modifier = Modifier.padding(14.dp), verticalAlignment = Alignment.CenterVertically) {
-                Box(
-                  modifier = Modifier.size(42.dp).clip(RoundedCornerShape(12.dp)).background(SoftLavender),
-                  contentAlignment = Alignment.Center,
-                ) {
-                  Text("${ch.chapterNumber}", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold, color = RoyalPurple)
-                }
-                Spacer(Modifier.width(12.dp))
-                Column(modifier = Modifier.weight(1f)) {
-                  Text(ch.title, style = MaterialTheme.typography.titleSmall, color = DarkNavy)
-                  Text("${sub?.name ?: ""} • ${cls?.name ?: ""}", style = MaterialTheme.typography.bodySmall, color = MutedSlate)
-                }
-                IconButton(onClick = { editingChapter = ch }) {
-                  Icon(Icons.Rounded.Edit, contentDescription = "Edit", tint = ElectricBlue)
-                }
-                IconButton(onClick = { deletingChapter = ch }) {
-                  Icon(Icons.Rounded.Delete, contentDescription = "Delete", tint = DangerRed)
+          if (subjects.isEmpty()) {
+            item {
+              EmptyStateCard(
+                icon = Icons.Rounded.Book,
+                title = "Add a Subject first",
+                message = "Chapters belong to a Subject. Create at least one Subject before adding chapters.",
+              )
+            }
+          } else if (filtered.isEmpty()) {
+            item {
+              EmptyStateCard(
+                icon = Icons.Rounded.Folder,
+                title = "No chapters yet",
+                message = "Organize notes and videos into numbered chapters.",
+                actionLabel = "Add Chapter",
+                onAction = { if (!uiState.isBusy) showDialog = true },
+              )
+            }
+          } else {
+            items(filtered, key = { it.id }) { ch ->
+              val sub = subjectMap[ch.subjectId]
+              val cls = classMap[ch.classId]
+              Surface(
+                modifier = Modifier.fillMaxWidth().shadow(6.dp, RoundedCornerShape(18.dp)),
+                shape = RoundedCornerShape(18.dp),
+                color = PureWhite,
+              ) {
+                Row(modifier = Modifier.padding(14.dp), verticalAlignment = Alignment.CenterVertically) {
+                  Box(
+                    modifier = Modifier.size(42.dp).clip(RoundedCornerShape(12.dp)).background(SoftLavender),
+                    contentAlignment = Alignment.Center,
+                  ) {
+                    Text("${ch.chapterNumber}", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold, color = RoyalPurple)
+                  }
+                  Spacer(Modifier.width(12.dp))
+                  Column(modifier = Modifier.weight(1f)) {
+                    Text(ch.title, style = MaterialTheme.typography.titleSmall, color = DarkNavy)
+                    Text("${sub?.name ?: ""} • ${cls?.name ?: ""}", style = MaterialTheme.typography.bodySmall, color = MutedSlate)
+                  }
+                  IconButton(onClick = { editingChapter = ch }, enabled = !uiState.isBusy) {
+                    Icon(Icons.Rounded.Edit, contentDescription = "Edit", tint = ElectricBlue)
+                  }
+                  IconButton(onClick = { deletingChapter = ch }, enabled = !uiState.isBusy) {
+                    Icon(Icons.Rounded.Delete, contentDescription = "Delete", tint = DangerRed)
+                  }
                 }
               }
             }
           }
+          item { Spacer(Modifier.height(72.dp)) }
         }
-        item { Spacer(Modifier.height(72.dp)) }
       }
     }
   }
@@ -565,6 +608,7 @@ fun ChapterManagementScreen(
       subjects = subjects,
       classes = classes,
       defaultNumber = chapters.size + 1,
+      isBusy = uiState.isBusy,
       onSave = { classId, subjectId, title, number, desc ->
         onSaveChapter(editingChapter?.id, classId, subjectId, title, number, desc) {
           showDialog = false
@@ -579,6 +623,7 @@ fun ChapterManagementScreen(
     ConfirmDeleteDialog(
       title = "Delete Chapter",
       message = "Delete \"${ch.title}\" and all notes/videos inside it?",
+      isBusy = uiState.isBusy,
       onConfirm = { onDeleteChapter(ch.id); deletingChapter = null },
       onDismiss = { deletingChapter = null },
     )
@@ -592,6 +637,7 @@ private fun ChapterDialog(
   subjects: List<Subject>,
   classes: List<StudyClass>,
   defaultNumber: Int,
+  isBusy: Boolean,
   onSave: (String, String, String, Int, String) -> Unit,
   onDismiss: () -> Unit,
 ) {
@@ -603,17 +649,18 @@ private fun ChapterDialog(
   val classMap = remember(classes) { classes.associateBy { it.id } }
 
   AlertDialog(
-    onDismissRequest = onDismiss,
+    onDismissRequest = { if (!isBusy) onDismiss() },
     title = { Text(if (existing == null) "Add Chapter" else "Edit Chapter") },
     text = {
       Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-        ExposedDropdownMenuBox(expanded = subjectMenuOpen, onExpandedChange = { subjectMenuOpen = !subjectMenuOpen }) {
+        ExposedDropdownMenuBox(expanded = subjectMenuOpen && !isBusy, onExpandedChange = { if (!isBusy) subjectMenuOpen = !subjectMenuOpen }) {
           val sub = subjects.firstOrNull { it.id == selectedSubjectId }
           val label = if (sub != null) "${sub.name} (${classMap[sub.classId]?.name ?: ""})" else "Select Subject"
           OutlinedTextField(
             value = label,
             onValueChange = {},
             readOnly = true,
+            enabled = !isBusy,
             label = { Text("Subject") },
             trailingIcon = { ExposedDropdownMenuDefaults.TrailingIcon(expanded = subjectMenuOpen) },
             modifier = Modifier.fillMaxWidth().menuAnchor(MenuAnchorType.PrimaryNotEditable),
@@ -630,13 +677,14 @@ private fun ChapterDialog(
         OutlinedTextField(
           value = numberText,
           onValueChange = { numberText = it.filter { ch -> ch.isDigit() } },
+          enabled = !isBusy,
           label = { Text("Chapter Number") },
           keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
           singleLine = true,
           modifier = Modifier.fillMaxWidth(),
         )
-        OutlinedTextField(value = title, onValueChange = { title = it }, label = { Text("Chapter Title") }, singleLine = true, modifier = Modifier.fillMaxWidth())
-        OutlinedTextField(value = description, onValueChange = { description = it }, label = { Text("Description (optional)") }, modifier = Modifier.fillMaxWidth())
+        OutlinedTextField(value = title, onValueChange = { title = it }, enabled = !isBusy, label = { Text("Chapter Title") }, singleLine = true, modifier = Modifier.fillMaxWidth())
+        OutlinedTextField(value = description, onValueChange = { description = it }, enabled = !isBusy, label = { Text("Description (optional)") }, modifier = Modifier.fillMaxWidth())
       }
     },
     confirmButton = {
@@ -645,9 +693,18 @@ private fun ChapterDialog(
           val sub = subjects.firstOrNull { it.id == selectedSubjectId }
           onSave(sub?.classId.orEmpty(), selectedSubjectId, title, numberText.toIntOrNull() ?: 1, description)
         },
+        enabled = !isBusy,
         colors = ButtonDefaults.buttonColors(containerColor = RoyalPurple),
-      ) { Text("Save", color = PureWhite) }
+      ) {
+        if (isBusy) {
+          CircularProgressIndicator(modifier = Modifier.size(16.dp), strokeWidth = 2.dp, color = PureWhite)
+          Spacer(Modifier.width(8.dp))
+          Text("Saving...", color = PureWhite)
+        } else {
+          Text("Save", color = PureWhite)
+        }
+      }
     },
-    dismissButton = { TextButton(onClick = onDismiss) { Text("Cancel") } },
+    dismissButton = { TextButton(onClick = onDismiss, enabled = !isBusy) { Text("Cancel") } },
   )
 }

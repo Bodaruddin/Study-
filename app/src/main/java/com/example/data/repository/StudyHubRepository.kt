@@ -36,6 +36,8 @@ import com.example.data.model.Subject
 import com.example.data.model.UserProfile
 import com.example.data.model.UserRole
 import com.example.data.model.YouTubeMetadata
+import com.example.data.remote.SupabaseAdminCreateStudentRequest
+import com.example.data.remote.SupabaseAdminLogoutStudentRequest
 import com.example.data.remote.SupabaseApiService
 import com.example.data.remote.SupabaseConfig
 import com.example.data.remote.SupabasePasswordSignInRequest
@@ -46,12 +48,16 @@ import java.util.UUID
 import org.json.JSONArray
 import org.json.JSONObject
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.async
+import kotlinx.coroutines.awaitAll
+import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.withContext
 import okhttp3.MediaType.Companion.toMediaType
 import okhttp3.OkHttpClient
@@ -144,6 +150,25 @@ internal object StudySnapshotFilter {
   }
 }
 
+private data class RefreshBatch(
+  val self: UserProfile?,
+  val subjects: List<Subject>,
+  val chapters: List<Chapter>,
+  val notes: List<StudyNote>,
+  val videos: List<StudyVideo>,
+  val questions: List<StudyQuestion>,
+  val bookmarks: List<BookmarkItem>,
+  val notifications: List<AppNotification>,
+  val students: List<UserProfile>,
+  val settings: AppSettings,
+)
+
+enum class StudentAccessStatus {
+  VALID,
+  BLOCKED,
+  LOGGED_OUT,
+}
+
 class StudyHubRepository(
   private val context: Context,
   private val dao: StudyHubDao,
@@ -156,6 +181,7 @@ class StudyHubRepository(
   val currentSession = _currentSession.asStateFlow()
 
   private val _remoteSnapshot = MutableStateFlow(StudyHubSnapshot())
+  @Volatile private var hasLoadedRemoteSnapshot = false
   private val _isRemoteMode = MutableStateFlow(SupabaseConfig.isConfigured)
   val isSupabaseConfigured: StateFlow<Boolean> = _isRemoteMode.asStateFlow()
 
@@ -171,6 +197,8 @@ class StudyHubRepository(
 
   val currentEndpointLabel: String
     get() = if (_isRemoteMode.value) SupabaseConfig.url else "Local Room SQLite (studyhub.db)"
+
+  fun hasInitialSnapshotLoaded(): Boolean = !_isRemoteMode.value || hasLoadedRemoteSnapshot
 
   private val _localReadNotificationIds = MutableStateFlow<Set<String>>(emptySet())
 
@@ -272,6 +300,7 @@ class StudyHubRepository(
         SupabaseConfig.setRuntimeConfig(cleanUrl, cleanKey)
         supabaseApi = createSupabaseApi(cleanUrl)
         _remoteSnapshot.value = StudyHubSnapshot()
+        hasLoadedRemoteSnapshot = false
         _isRemoteMode.value = true
 
         if (current != null) {
@@ -305,6 +334,7 @@ class StudyHubRepository(
     val stillRemote = SupabaseConfig.isConfigured
     supabaseApi = if (stillRemote) createSupabaseApi(SupabaseConfig.url) else null
     _remoteSnapshot.value = StudyHubSnapshot()
+    hasLoadedRemoteSnapshot = false
     _isRemoteMode.value = stillRemote
     sessionPrefs.clearSession()
     _currentSession.value = null
@@ -428,7 +458,7 @@ class StudyHubRepository(
           )
         val profile = profileDto.toDomain()
         if (!profile.isActive) {
-          return@withContext Result.failure(IllegalStateException("Your account is suspended. Contact Admin."))
+          return@withContext Result.failure(IllegalStateException("Your account has been blocked by Admin. Contact Admin."))
         }
         if (expectedRole != null && profile.role != expectedRole) {
           return@withContext Result.failure(
@@ -463,7 +493,7 @@ class StudyHubRepository(
       return Result.failure(IllegalStateException("Incorrect name/email or password."))
     }
     if (!user.isActive) {
-      return Result.failure(IllegalStateException("Account is suspended. Contact Admin."))
+      return Result.failure(IllegalStateException("Your account has been blocked by Admin. Contact Admin."))
     }
     val domain = user.toDomain()
     if (expectedRole != null && domain.role != expectedRole) {
@@ -487,6 +517,8 @@ class StudyHubRepository(
     }
     sessionPrefs.clearSession()
     _currentSession.value = null
+    _remoteSnapshot.value = StudyHubSnapshot()
+    hasLoadedRemoteSnapshot = false
   }
 
   fun observeCurrentUser(userId: String): Flow<UserProfile?> =
@@ -623,8 +655,74 @@ class StudyHubRepository(
         if (classesRes.code() == 401) {
           return@withContext Result.failure(IllegalStateException("Session expired. Please sign in again."))
         }
-        val latestSelfProfile =
-          api.getProfiles(key, bearer, idFilter = "eq.${session.user.id}").body()?.firstOrNull()?.toDomain()
+        val (
+          latestSelfProfile,
+          subjects,
+          chapters,
+          notes,
+          videos,
+          questions,
+          bookmarks,
+          notifications,
+          students,
+          settings,
+        ) =
+          coroutineScope {
+            val selfDef = async {
+              runCatching { api.getProfiles(key, bearer, idFilter = "eq.${session.user.id}").body()?.firstOrNull()?.toDomain() }.getOrNull()
+            }
+            val subjectsDef = async { api.getSubjects(key, bearer).body().orEmpty().map { it.toDomain() } }
+            val chaptersDef = async { api.getChapters(key, bearer).body().orEmpty().map { it.toDomain() } }
+            val notesDef = async { api.getNotes(key, bearer).body().orEmpty().map { it.toDomain() } }
+            val videosDef = async { api.getVideos(key, bearer).body().orEmpty().map { it.toDomain() } }
+            val questionsDef = async {
+              runCatching { api.getQuestions(key, bearer) }
+                .getOrNull()
+                ?.takeIf { it.isSuccessful }
+                ?.body()
+                .orEmpty()
+                .map { it.toDomain() }
+            }
+            val bookmarksDef = async {
+              api.getBookmarks(key, bearer, "eq.${session.user.id}").body().orEmpty().map { it.toDomain() }
+            }
+            val notificationsDef = async { api.getNotifications(key, bearer).body().orEmpty().map { it.toDomain() } }
+            val studentsDef = async {
+              if (session.user.role == UserRole.ADMIN) {
+                api.getProfiles(key, bearer, roleFilter = "eq.student").body().orEmpty().map { it.toDomain() }
+              } else emptyList()
+            }
+            val settingsDef = async {
+              api.getAppSettings(key, bearer).body()?.firstOrNull()?.toDomain() ?: AppSettings()
+            }
+            listOf(
+              selfDef.await(),
+              subjectsDef.await(),
+              chaptersDef.await(),
+              notesDef.await(),
+              videosDef.await(),
+              questionsDef.await(),
+              bookmarksDef.await(),
+              notificationsDef.await(),
+              studentsDef.await(),
+              settingsDef.await(),
+            )
+          }.let { results ->
+            @Suppress("UNCHECKED_CAST")
+            RefreshBatch(
+              self = results[0] as UserProfile?,
+              subjects = results[1] as List<Subject>,
+              chapters = results[2] as List<Chapter>,
+              notes = results[3] as List<StudyNote>,
+              videos = results[4] as List<StudyVideo>,
+              questions = results[5] as List<StudyQuestion>,
+              bookmarks = results[6] as List<BookmarkItem>,
+              notifications = results[7] as List<AppNotification>,
+              students = results[8] as List<UserProfile>,
+              settings = results[9] as AppSettings,
+            )
+          }
+
         if (latestSelfProfile != null) {
           val updatedSession = session.copy(user = latestSelfProfile)
           session = updatedSession
@@ -632,27 +730,6 @@ class StudyHubRepository(
           _currentSession.value = updatedSession
         }
         val classes = classesRes.body().orEmpty().map { it.toDomain() }
-        val subjects = api.getSubjects(key, bearer).body().orEmpty().map { it.toDomain() }
-        val chapters = api.getChapters(key, bearer).body().orEmpty().map { it.toDomain() }
-        val notes = api.getNotes(key, bearer).body().orEmpty().map { it.toDomain() }
-        val videos = api.getVideos(key, bearer).body().orEmpty().map { it.toDomain() }
-        val questions =
-          runCatching { api.getQuestions(key, bearer) }
-            .getOrNull()
-            ?.takeIf { it.isSuccessful }
-            ?.body()
-            .orEmpty()
-            .map { it.toDomain() }
-        val bookmarks =
-          api.getBookmarks(key, bearer, "eq.${session.user.id}").body().orEmpty().map { it.toDomain() }
-        val notifications =
-          api.getNotifications(key, bearer).body().orEmpty().map { it.toDomain() }
-        val students =
-          if (session.user.role == UserRole.ADMIN) {
-            api.getProfiles(key, bearer, roleFilter = "eq.student").body().orEmpty().map { it.toDomain() }
-          } else emptyList()
-        val settings =
-          api.getAppSettings(key, bearer).body()?.firstOrNull()?.toDomain() ?: AppSettings()
 
         _remoteSnapshot.value =
           StudyHubSnapshot(
@@ -667,6 +744,7 @@ class StudyHubRepository(
             notifications = notifications,
             settings = settings,
           )
+        hasLoadedRemoteSnapshot = true
         Result.success(Unit)
       } catch (e: Exception) {
         Result.failure(e)
@@ -676,6 +754,16 @@ class StudyHubRepository(
 
   private fun requireBearer(): String =
     "Bearer ${_currentSession.value?.accessToken.orEmpty()}"
+
+  private suspend fun <T> withValidBearer(
+    call: suspend (String) -> retrofit2.Response<T>,
+  ): retrofit2.Response<T> {
+    val first = call(requireBearer())
+    if (first.code() == 401 && tryRefreshToken()) {
+      return call(requireBearer())
+    }
+    return first
+  }
 
   // --- Admin: Student Management ---
   suspend fun saveStudent(
@@ -700,14 +788,78 @@ class StudyHubRepository(
           val key = SupabaseConfig.anonKey
           val bearer = requireBearer()
           if (existingId == null) {
-            val signUpRes = api.signUpStudentAccount(key, SupabasePasswordSignInRequest(cleanEmail, password!!))
+            val rpcRes =
+              api.adminCreateStudentRpc(
+                key,
+                bearer,
+                SupabaseAdminCreateStudentRequest(
+                  email = cleanEmail,
+                  password = password!!,
+                  fullName = fullName.trim(),
+                  classId = classId?.takeIf { it.isNotBlank() },
+                  isActive = isActive,
+                ),
+              )
+            if (rpcRes.isSuccessful) {
+              val createdUid = rpcRes.body()?.string()?.trim()?.trim('"').orEmpty()
+              if (createdUid.isNotBlank()) {
+                val createdProfile =
+                  UserProfile(
+                    id = createdUid,
+                    email = cleanEmail,
+                    fullName = fullName.trim(),
+                    role = UserRole.STUDENT,
+                    classId = classId?.takeIf { it.isNotBlank() },
+                    isActive = isActive,
+                    createdAtMillis = System.currentTimeMillis(),
+                  )
+                _remoteSnapshot.update { snap ->
+                  snap.copy(students = listOf(createdProfile) + snap.students.filterNot { it.id == createdUid })
+                }
+              } else {
+                refreshRemoteData()
+              }
+              return@withContext Result.success(Unit)
+            }
+
+            val rpcErrRaw = rpcRes.errorBody()?.string().orEmpty()
+            val rpcNotInstalled =
+              rpcRes.code() == 404 || rpcErrRaw.contains("PGRST202", ignoreCase = true)
+
+            if (!rpcNotInstalled) {
+              val rpcMsg =
+                runCatching {
+                  val json = JSONObject(rpcErrRaw)
+                  json.optString("message")
+                    .ifBlank { json.optString("msg") }
+                    .ifBlank { json.optString("details") }
+                }.getOrDefault("").ifBlank { "Could not add student (${rpcRes.code()})." }
+              return@withContext Result.failure(IllegalStateException(rpcMsg))
+            }
+
+            // Fallback to Auth signup if admin_create_student RPC has not been run in SQL Editor yet
+            val signUpRes = api.signUpStudentAccount(key, SupabasePasswordSignInRequest(cleanEmail, password))
             val signUpBody = signUpRes.body()
             val newId = signUpBody?.user?.id?.takeIf { it.isNotBlank() } ?: signUpBody?.id?.takeIf { it.isNotBlank() }
             if (!signUpRes.isSuccessful || newId == null) {
-              val errDetail = signUpRes.errorBody()?.string()?.take(140).orEmpty()
-              return@withContext Result.failure(
-                IllegalStateException("Could not register student auth (${signUpRes.code()}). $errDetail".trim())
-              )
+              val rawErr = signUpRes.errorBody()?.string().orEmpty()
+              val parsedMsg =
+                runCatching {
+                  val json = JSONObject(rawErr)
+                  json.optString("msg")
+                    .ifBlank { json.optString("message") }
+                    .ifBlank { json.optString("error_description") }
+                }.getOrDefault("")
+              val friendlyErr =
+                when {
+                  signUpRes.code() == 429 || rawErr.contains("over_email_send_rate_limit", ignoreCase = true) ->
+                    "Supabase email limit reached (429). Run updated supabase/schema.sql in Supabase SQL Editor to add students instantly without email limits."
+                  rawErr.contains("user_already_exists", ignoreCase = true) ->
+                    "A student account with this email already exists."
+                  parsedMsg.isNotBlank() -> parsedMsg
+                  else -> "Could not register student auth (${signUpRes.code()})."
+                }
+              return@withContext Result.failure(IllegalStateException(friendlyErr))
             }
             val payload =
               mapOf(
@@ -715,26 +867,52 @@ class StudyHubRepository(
                 "email" to cleanEmail,
                 "full_name" to fullName.trim(),
                 "role" to "student",
-                "class_id" to classId,
+                "class_id" to classId?.takeIf { it.isNotBlank() },
                 "is_active" to isActive,
               )
             val profRes = api.upsertProfile(key, bearer, body = payload)
             if (!profRes.isSuccessful) {
               return@withContext Result.failure(IllegalStateException("Profile creation failed (${profRes.code()})."))
             }
+            val createdProfile = profRes.body()?.firstOrNull()?.toDomain()
+            if (createdProfile != null) {
+              _remoteSnapshot.update { snap ->
+                snap.copy(students = listOf(createdProfile) + snap.students.filterNot { it.id == createdProfile.id })
+              }
+            } else {
+              refreshRemoteData()
+            }
           } else {
+            val cleanClassId = classId?.takeIf { it.isNotBlank() }
             val payload =
               mapOf(
                 "full_name" to fullName.trim(),
-                "class_id" to classId,
+                "class_id" to cleanClassId,
                 "is_active" to isActive,
               )
-            val res = api.updateProfile(key, bearer, "eq.$existingId", body = payload)
+            val res = withValidBearer { b -> api.updateProfile(key, b, "eq.$existingId", body = payload) }
             if (!res.isSuccessful) {
               return@withContext Result.failure(IllegalStateException("Failed to update student (${res.code()})."))
             }
+            if (!isActive) {
+              runCatching {
+                withValidBearer { b ->
+                  api.adminLogoutStudentRpc(key, b, SupabaseAdminLogoutStudentRequest(existingId))
+                }
+              }
+            }
+            val updated = res.body()?.firstOrNull()?.toDomain()
+            _remoteSnapshot.update { snap ->
+              snap.copy(
+                students =
+                  snap.students.map { st ->
+                    if (st.id == existingId) {
+                      updated ?: st.copy(fullName = fullName.trim(), classId = cleanClassId, isActive = isActive)
+                    } else st
+                  }
+              )
+            }
           }
-          refreshRemoteData()
           Result.success(Unit)
         } catch (e: Exception) {
           Result.failure(e)
@@ -764,14 +942,165 @@ class StudyHubRepository(
     }
   }
 
+  suspend fun setStudentBlocked(studentId: String, blocked: Boolean): Result<Unit> {
+    val active = !blocked
+    val api = remoteApi
+    return if (api != null) {
+      withContext(Dispatchers.IO) {
+        runCatching {
+          val key = SupabaseConfig.anonKey
+          val res =
+            withValidBearer { bearer ->
+              api.updateProfile(
+                key,
+                bearer,
+                "eq.$studentId",
+                body = mapOf("is_active" to active),
+              )
+            }
+          if (!res.isSuccessful) {
+            error("Failed to ${if (blocked) "block" else "unblock"} student (${res.code()}).")
+          }
+          val updated = res.body()?.firstOrNull()?.toDomain()
+          _remoteSnapshot.update { snap ->
+            snap.copy(
+              students =
+                snap.students.map { st ->
+                  if (st.id == studentId) updated ?: st.copy(isActive = active) else st
+                }
+            )
+          }
+          if (blocked) {
+            runCatching {
+              withValidBearer { bearer ->
+                api.adminLogoutStudentRpc(key, bearer, SupabaseAdminLogoutStudentRequest(studentId))
+              }
+            }
+          }
+          Unit
+        }
+      }
+    } else {
+      runCatching {
+        val existing = dao.findUserById(studentId) ?: error("Student account not found.")
+        dao.upsertUser(existing.copy(isActive = active))
+        Unit
+      }
+    }
+  }
+
+  suspend fun forceLogoutStudent(studentId: String): Result<Unit> {
+    val api = remoteApi
+    return if (api != null) {
+      withContext(Dispatchers.IO) {
+        try {
+          val res =
+            withValidBearer { bearer ->
+              api.adminLogoutStudentRpc(
+                SupabaseConfig.anonKey,
+                bearer,
+                SupabaseAdminLogoutStudentRequest(studentId),
+              )
+            }
+          if (res.isSuccessful) {
+            return@withContext Result.success(Unit)
+          }
+          val rawErr = res.errorBody()?.string().orEmpty()
+          val rpcNotInstalled =
+            res.code() == 404 || rawErr.contains("PGRST202", ignoreCase = true)
+          if (rpcNotInstalled) {
+            return@withContext Result.failure(
+              IllegalStateException("Run the updated supabase/schema.sql in Supabase SQL Editor to enable remote student logout.")
+            )
+          }
+          val parsedMsg =
+            runCatching {
+              val json = JSONObject(rawErr)
+              json.optString("message")
+                .ifBlank { json.optString("msg") }
+                .ifBlank { json.optString("details") }
+            }.getOrDefault("").ifBlank { "Failed to log out student (${res.code()})." }
+          Result.failure(IllegalStateException(parsedMsg))
+        } catch (e: Exception) {
+          Result.failure(e)
+        }
+      }
+    } else {
+      runCatching {
+        if (sessionPrefs.loadSession()?.user?.id == studentId) {
+          sessionPrefs.clearSession()
+          _currentSession.value = null
+        }
+        Unit
+      }
+    }
+  }
+
+  suspend fun verifyStudentAccess(): StudentAccessStatus {
+    val session = _currentSession.value ?: return StudentAccessStatus.LOGGED_OUT
+    if (session.user.role != UserRole.STUDENT) return StudentAccessStatus.VALID
+
+    val api = remoteApi
+    return if (api != null) {
+      withContext(Dispatchers.IO) {
+        try {
+          val key = SupabaseConfig.anonKey
+          var authRes = api.getAuthUser(key, "Bearer ${session.accessToken}")
+          if ((authRes.code() == 401 || authRes.code() == 403) && tryRefreshToken()) {
+            authRes = api.getAuthUser(key, requireBearer())
+          }
+          if (authRes.code() == 401 || authRes.code() == 403) {
+            val profRes =
+              runCatching {
+                withValidBearer { bearer ->
+                  api.getProfiles(key, bearer, idFilter = "eq.${session.user.id}")
+                }
+              }.getOrNull()
+            val profile = profRes?.body()?.firstOrNull()?.toDomain()
+            return@withContext if (profile != null && !profile.isActive) {
+              StudentAccessStatus.BLOCKED
+            } else {
+              StudentAccessStatus.LOGGED_OUT
+            }
+          }
+
+          val profRes =
+            withValidBearer { bearer ->
+              api.getProfiles(key, bearer, idFilter = "eq.${session.user.id}")
+            }
+          if (profRes.isSuccessful) {
+            val profile = profRes.body()?.firstOrNull()?.toDomain()
+            if (profile == null || !profile.isActive) {
+              return@withContext StudentAccessStatus.BLOCKED
+            }
+            val currentSess = _currentSession.value
+            if (currentSess != null && currentSess.user != profile) {
+              val updated = currentSess.copy(user = profile)
+              sessionPrefs.saveSession(updated)
+              _currentSession.value = updated
+            }
+          }
+          StudentAccessStatus.VALID
+        } catch (_: Exception) {
+          StudentAccessStatus.VALID
+        }
+      }
+    } else {
+      val local = dao.findUserById(session.user.id)
+      if (local == null || !local.isActive) StudentAccessStatus.BLOCKED else StudentAccessStatus.VALID
+    }
+  }
+
   suspend fun deleteStudent(studentId: String): Result<Unit> {
     val api = remoteApi
     return if (api != null) {
       withContext(Dispatchers.IO) {
         runCatching {
-          val res = api.deleteProfile(SupabaseConfig.anonKey, requireBearer(), "eq.$studentId")
+          val res = withValidBearer { bearer -> api.deleteProfile(SupabaseConfig.anonKey, bearer, "eq.$studentId") }
           if (!res.isSuccessful) error("Failed to remove student (${res.code()})")
-          refreshRemoteData()
+          _remoteSnapshot.update { snap ->
+            snap.copy(students = snap.students.filterNot { it.id == studentId })
+          }
           Unit
         }
       }
@@ -787,12 +1116,33 @@ class StudyHubRepository(
     return if (api != null) {
       withContext(Dispatchers.IO) {
         runCatching {
-          val payload = mapOf("name" to name.trim(), "description" to description.trim(), "sort_order" to sortOrder)
-          val res =
-            if (existingId == null) api.createClass(SupabaseConfig.anonKey, requireBearer(), body = payload)
-            else api.updateClass(SupabaseConfig.anonKey, requireBearer(), "eq.$existingId", body = payload)
-          if (!res.isSuccessful) error("Class save failed (${res.code()})")
-          refreshRemoteData()
+          val cleanName = name.trim()
+          val cleanDesc = description.trim()
+          val payload = mapOf("name" to cleanName, "description" to cleanDesc, "sort_order" to sortOrder)
+          if (existingId == null) {
+            val res = withValidBearer { bearer -> api.createClass(SupabaseConfig.anonKey, bearer, body = payload) }
+            if (!res.isSuccessful) error("Class save failed (${res.code()})")
+            val created = res.body()?.firstOrNull()?.toDomain()
+            if (created != null) {
+              _remoteSnapshot.update { snap ->
+                snap.copy(classes = (snap.classes + created).sortedBy { it.sortOrder })
+              }
+            } else {
+              refreshRemoteData()
+            }
+          } else {
+            val res = withValidBearer { bearer -> api.updateClass(SupabaseConfig.anonKey, bearer, "eq.$existingId", body = payload) }
+            if (!res.isSuccessful) error("Class save failed (${res.code()})")
+            _remoteSnapshot.update { snap ->
+              snap.copy(
+                classes =
+                  snap.classes.map { c ->
+                    if (c.id == existingId) c.copy(name = cleanName, description = cleanDesc, sortOrder = sortOrder)
+                    else c
+                  }.sortedBy { it.sortOrder }
+              )
+            }
+          }
           Unit
         }
       }
@@ -816,9 +1166,19 @@ class StudyHubRepository(
     return if (api != null) {
       withContext(Dispatchers.IO) {
         runCatching {
-          val res = api.deleteClass(SupabaseConfig.anonKey, requireBearer(), "eq.$classId")
+          val res = withValidBearer { bearer -> api.deleteClass(SupabaseConfig.anonKey, bearer, "eq.$classId") }
           if (!res.isSuccessful) error("Delete failed (${res.code()})")
-          refreshRemoteData()
+          _remoteSnapshot.update { snap ->
+            snap.copy(
+              classes = snap.classes.filterNot { it.id == classId },
+              subjects = snap.subjects.filterNot { it.classId == classId },
+              chapters = snap.chapters.filterNot { it.classId == classId },
+              notes = snap.notes.filterNot { it.classId == classId },
+              videos = snap.videos.filterNot { it.classId == classId },
+              questions = snap.questions.filterNot { it.classId == classId },
+              students = snap.students.map { st -> if (st.classId == classId) st.copy(classId = null) else st },
+            )
+          }
           Unit
         }
       }
@@ -846,19 +1206,39 @@ class StudyHubRepository(
     return if (api != null) {
       withContext(Dispatchers.IO) {
         runCatching {
+          val cleanName = name.trim()
+          val cleanDesc = description.trim()
           val payload =
             mapOf(
               "class_id" to classId,
-              "name" to name.trim(),
+              "name" to cleanName,
               "icon_key" to iconKey,
               "color_key" to colorKey,
-              "description" to description.trim(),
+              "description" to cleanDesc,
             )
-          val res =
-            if (existingId == null) api.createSubject(SupabaseConfig.anonKey, requireBearer(), body = payload)
-            else api.updateSubject(SupabaseConfig.anonKey, requireBearer(), "eq.$existingId", body = payload)
-          if (!res.isSuccessful) error("Subject save failed (${res.code()})")
-          refreshRemoteData()
+          if (existingId == null) {
+            val res = api.createSubject(SupabaseConfig.anonKey, requireBearer(), body = payload)
+            if (!res.isSuccessful) error("Subject save failed (${res.code()})")
+            val created = res.body()?.firstOrNull()?.toDomain()
+            if (created != null) {
+              _remoteSnapshot.update { snap -> snap.copy(subjects = snap.subjects + created) }
+            } else {
+              refreshRemoteData()
+            }
+          } else {
+            val res = api.updateSubject(SupabaseConfig.anonKey, requireBearer(), "eq.$existingId", body = payload)
+            if (!res.isSuccessful) error("Subject save failed (${res.code()})")
+            _remoteSnapshot.update { snap ->
+              snap.copy(
+                subjects =
+                  snap.subjects.map { s ->
+                    if (s.id == existingId) {
+                      s.copy(classId = classId, name = cleanName, iconKey = iconKey, colorKey = colorKey, description = cleanDesc)
+                    } else s
+                  }
+              )
+            }
+          }
           Unit
         }
       }
@@ -886,7 +1266,15 @@ class StudyHubRepository(
         runCatching {
           val res = api.deleteSubject(SupabaseConfig.anonKey, requireBearer(), "eq.$subjectId")
           if (!res.isSuccessful) error("Delete failed (${res.code()})")
-          refreshRemoteData()
+          _remoteSnapshot.update { snap ->
+            snap.copy(
+              subjects = snap.subjects.filterNot { it.id == subjectId },
+              chapters = snap.chapters.filterNot { it.subjectId == subjectId },
+              notes = snap.notes.filterNot { it.subjectId == subjectId },
+              videos = snap.videos.filterNot { it.subjectId == subjectId },
+              questions = snap.questions.filterNot { it.subjectId == subjectId },
+            )
+          }
           Unit
         }
       }
@@ -914,19 +1302,47 @@ class StudyHubRepository(
     return if (api != null) {
       withContext(Dispatchers.IO) {
         runCatching {
+          val cleanTitle = title.trim()
+          val cleanDesc = description.trim()
           val payload =
             mapOf(
               "class_id" to classId,
               "subject_id" to subjectId,
-              "title" to title.trim(),
+              "title" to cleanTitle,
               "chapter_number" to chapterNumber,
-              "description" to description.trim(),
+              "description" to cleanDesc,
             )
-          val res =
-            if (existingId == null) api.createChapter(SupabaseConfig.anonKey, requireBearer(), body = payload)
-            else api.updateChapter(SupabaseConfig.anonKey, requireBearer(), "eq.$existingId", body = payload)
-          if (!res.isSuccessful) error("Chapter save failed (${res.code()})")
-          refreshRemoteData()
+          if (existingId == null) {
+            val res = api.createChapter(SupabaseConfig.anonKey, requireBearer(), body = payload)
+            if (!res.isSuccessful) error("Chapter save failed (${res.code()})")
+            val created = res.body()?.firstOrNull()?.toDomain()
+            if (created != null) {
+              _remoteSnapshot.update { snap ->
+                snap.copy(chapters = (snap.chapters + created).sortedBy { it.chapterNumber })
+              }
+            } else {
+              refreshRemoteData()
+            }
+          } else {
+            val res = api.updateChapter(SupabaseConfig.anonKey, requireBearer(), "eq.$existingId", body = payload)
+            if (!res.isSuccessful) error("Chapter save failed (${res.code()})")
+            _remoteSnapshot.update { snap ->
+              snap.copy(
+                chapters =
+                  snap.chapters.map { ch ->
+                    if (ch.id == existingId) {
+                      ch.copy(
+                        classId = classId,
+                        subjectId = subjectId,
+                        title = cleanTitle,
+                        chapterNumber = chapterNumber,
+                        description = cleanDesc,
+                      )
+                    } else ch
+                  }.sortedBy { it.chapterNumber }
+              )
+            }
+          }
           Unit
         }
       }
@@ -954,7 +1370,14 @@ class StudyHubRepository(
         runCatching {
           val res = api.deleteChapter(SupabaseConfig.anonKey, requireBearer(), "eq.$chapterId")
           if (!res.isSuccessful) error("Delete failed (${res.code()})")
-          refreshRemoteData()
+          _remoteSnapshot.update { snap ->
+            snap.copy(
+              chapters = snap.chapters.filterNot { it.id == chapterId },
+              notes = snap.notes.filterNot { it.chapterId == chapterId },
+              videos = snap.videos.filterNot { it.chapterId == chapterId },
+              questions = snap.questions.filterNot { it.chapterId == chapterId },
+            )
+          }
           Unit
         }
       }
@@ -1012,23 +1435,54 @@ class StudyHubRepository(
             fileSize = pickedPdf.fileSizeBytes
           }
 
+          val cleanTitle = title.trim()
+          val cleanDesc = description.trim()
           val payload =
             mapOf(
               "class_id" to classId,
               "subject_id" to subjectId,
               "chapter_id" to chapterId,
-              "title" to title.trim(),
-              "description" to description.trim(),
+              "title" to cleanTitle,
+              "description" to cleanDesc,
               "pdf_url" to pdfUrl,
               "storage_path" to storagePath,
               "file_size_bytes" to fileSize,
               "is_published" to isPublished,
             )
-          val res =
-            if (existingNote == null) api.createNote(SupabaseConfig.anonKey, requireBearer(), body = payload)
-            else api.updateNote(SupabaseConfig.anonKey, requireBearer(), "eq.$noteId", body = payload)
-          if (!res.isSuccessful) error("Note save failed (${res.code()})")
-          refreshRemoteData()
+          if (existingNote == null) {
+            val res = api.createNote(SupabaseConfig.anonKey, requireBearer(), body = payload)
+            if (!res.isSuccessful) error("Note save failed (${res.code()})")
+            val created = res.body()?.firstOrNull()?.toDomain()
+            if (created != null) {
+              _remoteSnapshot.update { snap -> snap.copy(notes = listOf(created) + snap.notes) }
+            } else {
+              refreshRemoteData()
+            }
+          } else {
+            val res = api.updateNote(SupabaseConfig.anonKey, requireBearer(), "eq.$noteId", body = payload)
+            if (!res.isSuccessful) error("Note save failed (${res.code()})")
+            _remoteSnapshot.update { snap ->
+              snap.copy(
+                notes =
+                  snap.notes.map { n ->
+                    if (n.id == noteId) {
+                      n.copy(
+                        classId = classId,
+                        subjectId = subjectId,
+                        chapterId = chapterId,
+                        title = cleanTitle,
+                        description = cleanDesc,
+                        pdfUrl = pdfUrl,
+                        storagePath = storagePath,
+                        fileSizeBytes = fileSize,
+                        isPublished = isPublished,
+                        updatedAtMillis = now,
+                      )
+                    } else n
+                  }
+              )
+            }
+          }
           Unit
         }
       }
@@ -1064,7 +1518,9 @@ class StudyHubRepository(
         runCatching {
           val res = api.deleteNote(SupabaseConfig.anonKey, requireBearer(), "eq.${note.id}")
           if (!res.isSuccessful) error("Delete failed (${res.code()})")
-          refreshRemoteData()
+          _remoteSnapshot.update { snap ->
+            snap.copy(notes = snap.notes.filterNot { it.id == note.id })
+          }
           Unit
         }
       }
@@ -1105,24 +1561,57 @@ class StudyHubRepository(
     return if (api != null) {
       withContext(Dispatchers.IO) {
         runCatching {
+          val cleanTitle = title.trim()
+          val cleanDesc = description.trim()
+          val cleanDuration = durationText.trim()
           val payload =
             mapOf(
               "class_id" to classId,
               "subject_id" to subjectId,
               "chapter_id" to chapterId,
-              "title" to title.trim(),
-              "description" to description.trim(),
+              "title" to cleanTitle,
+              "description" to cleanDesc,
               "youtube_url" to canonicalUrl,
               "youtube_video_id" to videoId,
               "thumbnail_url" to thumb,
-              "duration_text" to durationText.trim(),
+              "duration_text" to cleanDuration,
               "is_published" to isPublished,
             )
-          val res =
-            if (existingVideo == null) api.createVideo(SupabaseConfig.anonKey, requireBearer(), body = payload)
-            else api.updateVideo(SupabaseConfig.anonKey, requireBearer(), "eq.$id", body = payload)
-          if (!res.isSuccessful) error("Video save failed (${res.code()})")
-          refreshRemoteData()
+          if (existingVideo == null) {
+            val res = api.createVideo(SupabaseConfig.anonKey, requireBearer(), body = payload)
+            if (!res.isSuccessful) error("Video save failed (${res.code()})")
+            val created = res.body()?.firstOrNull()?.toDomain()
+            if (created != null) {
+              _remoteSnapshot.update { snap -> snap.copy(videos = listOf(created) + snap.videos) }
+            } else {
+              refreshRemoteData()
+            }
+          } else {
+            val res = api.updateVideo(SupabaseConfig.anonKey, requireBearer(), "eq.$id", body = payload)
+            if (!res.isSuccessful) error("Video save failed (${res.code()})")
+            _remoteSnapshot.update { snap ->
+              snap.copy(
+                videos =
+                  snap.videos.map { v ->
+                    if (v.id == id) {
+                      v.copy(
+                        classId = classId,
+                        subjectId = subjectId,
+                        chapterId = chapterId,
+                        title = cleanTitle,
+                        description = cleanDesc,
+                        youtubeUrl = canonicalUrl,
+                        youtubeVideoId = videoId,
+                        thumbnailUrl = thumb,
+                        durationText = cleanDuration,
+                        isPublished = isPublished,
+                        updatedAtMillis = now,
+                      )
+                    } else v
+                  }
+              )
+            }
+          }
           Unit
         }
       }
@@ -1156,7 +1645,9 @@ class StudyHubRepository(
         runCatching {
           val res = api.deleteVideo(SupabaseConfig.anonKey, requireBearer(), "eq.$videoId")
           if (!res.isSuccessful) error("Delete failed (${res.code()})")
-          refreshRemoteData()
+          _remoteSnapshot.update { snap ->
+            snap.copy(videos = snap.videos.filterNot { it.id == videoId })
+          }
           Unit
         }
       }
@@ -1206,13 +1697,43 @@ class StudyHubRepository(
               "correct_option_index" to validCorrectIdx,
               "is_published" to isPublished,
             )
-          val res =
-            if (existingQuestion == null) api.createQuestion(SupabaseConfig.anonKey, requireBearer(), body = payload)
-            else api.updateQuestion(SupabaseConfig.anonKey, requireBearer(), "eq.$id", body = payload)
-          if (!res.isSuccessful) {
-            error("Question save failed (${res.code()}). Run updated supabase/schema.sql if questions table is missing.")
+          if (existingQuestion == null) {
+            val res = api.createQuestion(SupabaseConfig.anonKey, requireBearer(), body = payload)
+            if (!res.isSuccessful) {
+              error("Question save failed (${res.code()}). Run updated supabase/schema.sql if questions table is missing.")
+            }
+            val created = res.body()?.firstOrNull()?.toDomain()
+            if (created != null) {
+              _remoteSnapshot.update { snap -> snap.copy(questions = listOf(created) + snap.questions) }
+            } else {
+              refreshRemoteData()
+            }
+          } else {
+            val res = api.updateQuestion(SupabaseConfig.anonKey, requireBearer(), "eq.$id", body = payload)
+            if (!res.isSuccessful) {
+              error("Question save failed (${res.code()}). Run updated supabase/schema.sql if questions table is missing.")
+            }
+            _remoteSnapshot.update { snap ->
+              snap.copy(
+                questions =
+                  snap.questions.map { q ->
+                    if (q.id == id) {
+                      q.copy(
+                        classId = classId,
+                        subjectId = subjectId,
+                        chapterId = chapterId,
+                        questionText = cleanQ,
+                        answerText = cleanA,
+                        options = cleanOptions,
+                        correctOptionIndex = validCorrectIdx,
+                        isPublished = isPublished,
+                        updatedAtMillis = now,
+                      )
+                    } else q
+                  }
+              )
+            }
           }
-          refreshRemoteData()
           Unit
         }
       }
@@ -1244,7 +1765,9 @@ class StudyHubRepository(
         runCatching {
           val res = api.deleteQuestion(SupabaseConfig.anonKey, requireBearer(), "eq.$questionId")
           if (!res.isSuccessful) error("Delete failed (${res.code()})")
-          refreshRemoteData()
+          _remoteSnapshot.update { snap ->
+            snap.copy(questions = snap.questions.filterNot { it.id == questionId })
+          }
           Unit
         }
       }
@@ -1268,15 +1791,25 @@ class StudyHubRepository(
               "eq.${type.raw}",
               "eq.$itemId",
             )
-            refreshRemoteData()
+            _remoteSnapshot.update { snap ->
+              snap.copy(
+                bookmarks = snap.bookmarks.filterNot { it.userId == userId && it.itemType == type && it.itemId == itemId }
+              )
+            }
             false
           } else {
-            api.createBookmark(
-              SupabaseConfig.anonKey,
-              requireBearer(),
-              body = mapOf("user_id" to userId, "item_type" to type.raw, "item_id" to itemId),
-            )
-            refreshRemoteData()
+            val res =
+              api.createBookmark(
+                SupabaseConfig.anonKey,
+                requireBearer(),
+                body = mapOf("user_id" to userId, "item_type" to type.raw, "item_id" to itemId),
+              )
+            val created = res.body()?.firstOrNull()?.toDomain()
+            if (created != null) {
+              _remoteSnapshot.update { snap -> snap.copy(bookmarks = listOf(created) + snap.bookmarks) }
+            } else {
+              refreshRemoteData()
+            }
             true
           }
         }
@@ -1326,7 +1859,12 @@ class StudyHubRepository(
             )
           val res = api.createNotification(SupabaseConfig.anonKey, requireBearer(), body = payload)
           if (!res.isSuccessful) error("Notification failed (${res.code()})")
-          refreshRemoteData()
+          val created = res.body()?.firstOrNull()?.toDomain()
+          if (created != null) {
+            _remoteSnapshot.update { snap -> snap.copy(notifications = listOf(created) + snap.notifications) }
+          } else {
+            refreshRemoteData()
+          }
           Unit
         }
       }
@@ -1361,7 +1899,9 @@ class StudyHubRepository(
       withContext(Dispatchers.IO) {
         runCatching {
           api.deleteNotification(SupabaseConfig.anonKey, requireBearer(), "eq.$id")
-          refreshRemoteData()
+          _remoteSnapshot.update { snap ->
+            snap.copy(notifications = snap.notifications.filterNot { it.id == id })
+          }
           Unit
         }
       }
@@ -1385,7 +1925,7 @@ class StudyHubRepository(
             )
           val res = api.updateAppSettings(SupabaseConfig.anonKey, requireBearer(), body = payload)
           if (!res.isSuccessful) error("Settings update failed (${res.code()})")
-          refreshRemoteData()
+          _remoteSnapshot.update { snap -> snap.copy(settings = settings) }
           Unit
         }
       }
@@ -1544,16 +2084,18 @@ class StudyHubRepository(
           }
 
         val checks =
-          listOf(
-            checkTable("profiles") { api.getProfiles(key, bearer) },
-            checkTable("classes") { api.getClasses(key, bearer) },
-            checkTable("subjects") { api.getSubjects(key, bearer) },
-            checkTable("chapters") { api.getChapters(key, bearer) },
-            checkTable("notes") { api.getNotes(key, bearer) },
-            checkTable("videos") { api.getVideos(key, bearer) },
-            checkTable("notifications") { api.getNotifications(key, bearer) },
-            checkTable("app_settings") { api.getAppSettings(key, bearer) },
-          )
+          coroutineScope {
+            listOf(
+              async { checkTable("profiles") { api.getProfiles(key, bearer) } },
+              async { checkTable("classes") { api.getClasses(key, bearer) } },
+              async { checkTable("subjects") { api.getSubjects(key, bearer) } },
+              async { checkTable("chapters") { api.getChapters(key, bearer) } },
+              async { checkTable("notes") { api.getNotes(key, bearer) } },
+              async { checkTable("videos") { api.getVideos(key, bearer) } },
+              async { checkTable("notifications") { api.getNotifications(key, bearer) } },
+              async { checkTable("app_settings") { api.getAppSettings(key, bearer) } },
+            ).awaitAll()
+          }
         DatabaseDiagnosticReport(
           isCloudMode = true,
           endpointLabel = SupabaseConfig.url,

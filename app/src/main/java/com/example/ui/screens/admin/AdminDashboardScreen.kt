@@ -19,6 +19,7 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.rounded.Help
 import androidx.compose.material.icons.automirrored.rounded.KeyboardArrowRight
 import androidx.compose.material.icons.rounded.Bolt
 import androidx.compose.material.icons.rounded.Bookmark
@@ -89,6 +90,7 @@ import com.example.ui.theme.HeroBannerGradient
 import com.example.ui.theme.MutedSlate
 import com.example.ui.theme.OrangeTileGradient
 import com.example.ui.theme.PureWhite
+import com.example.ui.theme.PurpleTileGradient
 import com.example.ui.theme.RoyalBlue
 import com.example.ui.theme.RoyalPurple
 import com.example.ui.theme.SlateText
@@ -119,6 +121,7 @@ fun AdminDashboardScreen(
   isSupabaseConfigured: Boolean,
   onUploadNotesClick: () -> Unit,
   onAddVideoClick: () -> Unit,
+  onUploadQuestionsClick: () -> Unit,
   onManageContentClick: (initialTab: Int) -> Unit,
   onNavigateStudents: () -> Unit,
   onNavigateSubjects: () -> Unit,
@@ -248,31 +251,45 @@ fun AdminDashboardScreen(
         actionText = "View All",
         onActionClick = { onManageContentClick(0) },
       ) {
-        Row(
-          modifier = Modifier.fillMaxWidth(),
-          horizontalArrangement = Arrangement.spacedBy(10.dp),
-        ) {
-          QuickActionGradientTile(
-            title = "Upload\nNotes",
-            icon = Icons.Rounded.CloudUpload,
-            gradient = BlueTileGradient,
-            onClick = onUploadNotesClick,
-            modifier = Modifier.weight(1f).testTag("quick_upload_notes"),
-          )
-          QuickActionGradientTile(
-            title = "Add\nVideo",
-            icon = Icons.Rounded.PlayArrow,
-            gradient = GreenTileGradient,
-            onClick = onAddVideoClick,
-            modifier = Modifier.weight(1f).testTag("quick_add_video"),
-          )
-          QuickActionGradientTile(
-            title = "Manage\nContent",
-            icon = Icons.Rounded.Settings,
-            gradient = OrangeTileGradient,
-            onClick = { onManageContentClick(0) },
-            modifier = Modifier.weight(1f).testTag("quick_manage_content"),
-          )
+        Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+          Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.spacedBy(10.dp),
+          ) {
+            QuickActionGradientTile(
+              title = "Upload\nNotes",
+              icon = Icons.Rounded.CloudUpload,
+              gradient = BlueTileGradient,
+              onClick = onUploadNotesClick,
+              modifier = Modifier.weight(1f).testTag("quick_upload_notes"),
+            )
+            QuickActionGradientTile(
+              title = "Add\nVideo",
+              icon = Icons.Rounded.PlayArrow,
+              gradient = GreenTileGradient,
+              onClick = onAddVideoClick,
+              modifier = Modifier.weight(1f).testTag("quick_add_video"),
+            )
+          }
+          Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.spacedBy(10.dp),
+          ) {
+            QuickActionGradientTile(
+              title = "Upload\nQuestions",
+              icon = Icons.AutoMirrored.Rounded.Help,
+              gradient = PurpleTileGradient,
+              onClick = onUploadQuestionsClick,
+              modifier = Modifier.weight(1f).testTag("quick_upload_questions"),
+            )
+            QuickActionGradientTile(
+              title = "Manage\nContent",
+              icon = Icons.Rounded.Settings,
+              gradient = OrangeTileGradient,
+              onClick = { onManageContentClick(0) },
+              modifier = Modifier.weight(1f).testTag("quick_manage_content"),
+            )
+          }
         }
       }
     }
@@ -604,21 +621,38 @@ private fun RecentUploadRow(
       Row(verticalAlignment = Alignment.CenterVertically) {
         Icon(Icons.Rounded.CalendarToday, contentDescription = null, tint = MutedSlate, modifier = Modifier.size(13.dp))
         Spacer(Modifier.width(4.dp))
-        Text(formatDateShort(entry.createdAtMillis), style = MaterialTheme.typography.bodySmall, color = MutedSlate)
-        Text("  |  ", style = MaterialTheme.typography.bodySmall, color = CardBorderLight)
+        Text(
+          text = formatDateShort(entry.createdAtMillis),
+          style = MaterialTheme.typography.bodySmall,
+          color = MutedSlate,
+          maxLines = 1,
+          softWrap = false,
+          overflow = TextOverflow.Ellipsis,
+        )
+        Text(" | ", style = MaterialTheme.typography.bodySmall, color = CardBorderLight)
         when (entry) {
           is RecentUploadEntry.NoteEntry -> {
             Icon(Icons.Rounded.Download, contentDescription = null, tint = ElectricBlue, modifier = Modifier.size(13.dp))
             Spacer(Modifier.width(3.dp))
-            Text(formatFileSize(entry.note.fileSizeBytes), style = MaterialTheme.typography.bodySmall, color = SlateText)
+            Text(
+              text = formatFileSize(entry.note.fileSizeBytes),
+              style = MaterialTheme.typography.bodySmall,
+              color = SlateText,
+              maxLines = 1,
+              softWrap = false,
+              overflow = TextOverflow.Ellipsis,
+            )
           }
           is RecentUploadEntry.VideoEntry -> {
             Icon(Icons.Rounded.PlayArrow, contentDescription = null, tint = RoyalPurple, modifier = Modifier.size(14.dp))
             Spacer(Modifier.width(2.dp))
             Text(
-              entry.video.durationText.ifBlank { "Video" },
+              text = entry.video.durationText.ifBlank { "Video" },
               style = MaterialTheme.typography.bodySmall,
               color = SlateText,
+              maxLines = 1,
+              softWrap = false,
+              overflow = TextOverflow.Ellipsis,
             )
           }
         }

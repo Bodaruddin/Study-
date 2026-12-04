@@ -710,21 +710,33 @@ fun ConfirmDeleteDialog(
   message: String,
   onConfirm: () -> Unit,
   onDismiss: () -> Unit,
+  isBusy: Boolean = false,
 ) {
   AlertDialog(
-    onDismissRequest = onDismiss,
+    onDismissRequest = { if (!isBusy) onDismiss() },
     title = { Text(title, style = MaterialTheme.typography.titleLarge) },
     text = { Text(message, style = MaterialTheme.typography.bodyMedium) },
     confirmButton = {
       Button(
         onClick = onConfirm,
+        enabled = !isBusy,
         colors = ButtonDefaults.buttonColors(containerColor = DangerRed),
       ) {
-        Text("Delete", color = PureWhite)
+        if (isBusy) {
+          CircularProgressIndicator(
+            modifier = Modifier.size(16.dp),
+            strokeWidth = 2.dp,
+            color = PureWhite,
+          )
+          Spacer(Modifier.width(8.dp))
+          Text("Deleting...", color = PureWhite)
+        } else {
+          Text("Delete", color = PureWhite)
+        }
       }
     },
     dismissButton = {
-      TextButton(onClick = onDismiss) { Text("Cancel") }
+      TextButton(onClick = onDismiss, enabled = !isBusy) { Text("Cancel") }
     },
   )
 }

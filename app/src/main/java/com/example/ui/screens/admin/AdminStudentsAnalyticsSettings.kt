@@ -1,5 +1,6 @@
 package com.example.ui.screens.admin
 
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -10,6 +11,7 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.defaultMinSize
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -25,7 +27,9 @@ import androidx.compose.material.icons.automirrored.rounded.Help
 import androidx.compose.material.icons.automirrored.rounded.Logout
 import androidx.compose.material.icons.rounded.Add
 import androidx.compose.material.icons.rounded.Analytics
+import androidx.compose.material.icons.rounded.Block
 import androidx.compose.material.icons.rounded.Book
+import androidx.compose.material.icons.rounded.CheckCircle
 import androidx.compose.material.icons.rounded.Class
 import androidx.compose.material.icons.rounded.CloudUpload
 import androidx.compose.material.icons.rounded.Delete
@@ -42,13 +46,16 @@ import androidx.compose.material.icons.rounded.VideoLibrary
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.ExposedDropdownMenuBox
 import androidx.compose.material3.ExposedDropdownMenuDefaults
 import androidx.compose.material3.FloatingActionButton
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
+import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.MenuAnchorType
 import androidx.compose.material3.OutlinedButton
@@ -112,12 +119,16 @@ fun StudentManagementScreen(
     onDone: () -> Unit,
   ) -> Unit,
   onDeleteStudent: (String) -> Unit,
+  onToggleBlockStudent: (studentId: String, block: Boolean) -> Unit,
+  onForceLogoutStudent: (studentId: String) -> Unit,
 ) {
   val snapshot = uiState.snapshot
   var searchQuery by remember { mutableStateOf("") }
   var editingStudent by remember { mutableStateOf<UserProfile?>(null) }
   var showCreateDialog by remember { mutableStateOf(false) }
   var pendingDelete by remember { mutableStateOf<UserProfile?>(null) }
+  var pendingBlock by remember { mutableStateOf<UserProfile?>(null) }
+  var pendingLogout by remember { mutableStateOf<UserProfile?>(null) }
 
   val classMap = remember(snapshot.classes) { snapshot.classes.associateBy { it.id } }
   val filtered =
@@ -133,7 +144,7 @@ fun StudentManagementScreen(
     containerColor = Color.Transparent,
     floatingActionButton = {
       FloatingActionButton(
-        onClick = { showCreateDialog = true },
+        onClick = { if (!uiState.isBusy) showCreateDialog = true },
         containerColor = RoyalPurple,
         contentColor = PureWhite,
         modifier = Modifier.testTag("add_student_fab"),
@@ -142,82 +153,151 @@ fun StudentManagementScreen(
       }
     },
   ) { padding ->
-    LazyColumn(
-      modifier = Modifier.fillMaxSize().padding(padding),
-      contentPadding = PaddingValues(horizontal = 16.dp, vertical = 10.dp),
-      verticalArrangement = Arrangement.spacedBy(12.dp),
-    ) {
-      item {
-        OutlinedTextField(
-          value = searchQuery,
-          onValueChange = { searchQuery = it },
-          placeholder = { Text("Search students by name or email...") },
-          leadingIcon = { Icon(Icons.Rounded.Search, contentDescription = null, tint = RoyalPurple) },
-          singleLine = true,
-          shape = RoundedCornerShape(16.dp),
-          modifier = Modifier.fillMaxWidth().background(PureWhite, RoundedCornerShape(16.dp)),
-          colors = studyFieldColors(),
-        )
+    Column(modifier = Modifier.fillMaxSize().padding(padding)) {
+      if (uiState.isBusy) {
+        LinearProgressIndicator(modifier = Modifier.fillMaxWidth(), color = RoyalPurple)
       }
-
-      if (filtered.isEmpty()) {
+      LazyColumn(
+        modifier = Modifier.fillMaxSize(),
+        contentPadding = PaddingValues(horizontal = 16.dp, vertical = 10.dp),
+        verticalArrangement = Arrangement.spacedBy(12.dp),
+      ) {
         item {
-          EmptyStateCard(
-            icon = Icons.Rounded.Group,
-            title = if (snapshot.students.isEmpty()) "No authorized students yet" else "No matching students",
-            message = "Create student credentials here. Students can only sign in using Admin-created accounts.",
-            actionLabel = "Add Student",
-            onAction = { showCreateDialog = true },
+          OutlinedTextField(
+            value = searchQuery,
+            onValueChange = { searchQuery = it },
+            placeholder = { Text("Search students by name or email...") },
+            leadingIcon = { Icon(Icons.Rounded.Search, contentDescription = null, tint = RoyalPurple) },
+            singleLine = true,
+            shape = RoundedCornerShape(16.dp),
+            modifier = Modifier.fillMaxWidth().background(PureWhite, RoundedCornerShape(16.dp)),
+            colors = studyFieldColors(),
           )
         }
-      } else {
+
+        if (filtered.isEmpty()) {
+          item {
+            EmptyStateCard(
+              icon = Icons.Rounded.Group,
+              title = if (snapshot.students.isEmpty()) "No authorized students yet" else "No matching students",
+              message = "Create student credentials here. Students can only sign in using Admin-created accounts.",
+              actionLabel = "Add Student",
+              onAction = { if (!uiState.isBusy) showCreateDialog = true },
+            )
+          }
+        } else {
         items(filtered, key = { it.id }) { student ->
           Surface(
             modifier = Modifier.fillMaxWidth().shadow(6.dp, RoundedCornerShape(18.dp)),
             shape = RoundedCornerShape(18.dp),
             color = PureWhite,
           ) {
-            Row(
-              modifier = Modifier.padding(14.dp),
-              verticalAlignment = Alignment.CenterVertically,
-            ) {
-              Box(
-                modifier = Modifier.size(44.dp).clip(CircleShape).background(SoftLavender),
-                contentAlignment = Alignment.Center,
+            Column {
+              Row(
+                modifier = Modifier.padding(start = 14.dp, end = 8.dp, top = 14.dp, bottom = 12.dp),
+                verticalAlignment = Alignment.CenterVertically,
               ) {
-                Text(
-                  text = student.fullName.take(1).uppercase(),
-                  style = MaterialTheme.typography.titleMedium,
-                  color = RoyalPurple,
-                  fontWeight = FontWeight.Bold,
-                )
-              }
-              Spacer(Modifier.width(12.dp))
-              Column(modifier = Modifier.weight(1f)) {
-                Text(student.fullName, style = MaterialTheme.typography.titleSmall, color = DarkNavy)
-                Text(student.email, style = MaterialTheme.typography.bodySmall, color = MutedSlate)
-                Spacer(Modifier.height(4.dp))
-                Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                  val className = student.classId?.let { classMap[it]?.name } ?: "All Classes"
-                  BadgePill(text = className, bg = SoftLavender, fg = RoyalPurple)
-                  BadgePill(
-                    text = if (student.isActive) "Active" else "Suspended",
-                    bg = if (student.isActive) SoftMint else Color(0xFFFEE2E2),
-                    fg = if (student.isActive) EmeraldGreen else DangerRed,
+                Box(
+                  modifier =
+                    Modifier.size(44.dp)
+                      .clip(CircleShape)
+                      .background(if (student.isActive) SoftLavender else Color(0xFFFEE2E2)),
+                  contentAlignment = Alignment.Center,
+                ) {
+                  Text(
+                    text = student.fullName.take(1).uppercase(),
+                    style = MaterialTheme.typography.titleMedium,
+                    color = if (student.isActive) RoyalPurple else DangerRed,
+                    fontWeight = FontWeight.Bold,
                   )
                 }
+                Spacer(Modifier.width(12.dp))
+                Column(modifier = Modifier.weight(1f)) {
+                  Text(student.fullName, style = MaterialTheme.typography.titleSmall, color = DarkNavy)
+                  Text(student.email, style = MaterialTheme.typography.bodySmall, color = MutedSlate)
+                  Spacer(Modifier.height(4.dp))
+                  Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                    val className = student.classId?.let { classMap[it]?.name } ?: "All Classes"
+                    BadgePill(text = className, bg = SoftLavender, fg = RoyalPurple)
+                    BadgePill(
+                      text = if (student.isActive) "Active" else "Blocked",
+                      bg = if (student.isActive) SoftMint else Color(0xFFFEE2E2),
+                      fg = if (student.isActive) EmeraldGreen else DangerRed,
+                    )
+                  }
+                }
+                IconButton(onClick = { editingStudent = student }, enabled = !uiState.isBusy) {
+                  Icon(Icons.Rounded.Edit, contentDescription = "Edit student", tint = ElectricBlue)
+                }
+                IconButton(onClick = { pendingDelete = student }, enabled = !uiState.isBusy) {
+                  Icon(Icons.Rounded.Delete, contentDescription = "Delete student", tint = DangerRed)
+                }
               }
-              IconButton(onClick = { editingStudent = student }) {
-                Icon(Icons.Rounded.Edit, contentDescription = "Edit student", tint = ElectricBlue)
-              }
-              IconButton(onClick = { pendingDelete = student }) {
-                Icon(Icons.Rounded.Delete, contentDescription = "Delete student", tint = DangerRed)
+
+              HorizontalDivider(color = CardBorderLight.copy(alpha = 0.7f))
+
+              Row(
+                modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 8.dp),
+                horizontalArrangement = Arrangement.spacedBy(10.dp),
+                verticalAlignment = Alignment.CenterVertically,
+              ) {
+                val blockTint = if (student.isActive) DangerRed else EmeraldGreen
+                OutlinedButton(
+                  onClick = { pendingBlock = student },
+                  enabled = !uiState.isBusy,
+                  shape = RoundedCornerShape(12.dp),
+                  border = BorderStroke(1.dp, blockTint.copy(alpha = 0.45f)),
+                  colors = ButtonDefaults.outlinedButtonColors(contentColor = blockTint),
+                  contentPadding = PaddingValues(horizontal = 12.dp, vertical = 8.dp),
+                  modifier =
+                    Modifier.weight(1f)
+                      .defaultMinSize(minHeight = 48.dp)
+                      .testTag(if (student.isActive) "block_student_${student.id}" else "unblock_student_${student.id}"),
+                ) {
+                  Icon(
+                    imageVector = if (student.isActive) Icons.Rounded.Block else Icons.Rounded.CheckCircle,
+                    contentDescription = if (student.isActive) "Block student" else "Unblock student",
+                    modifier = Modifier.size(18.dp),
+                  )
+                  Spacer(Modifier.width(6.dp))
+                  Text(
+                    text = if (student.isActive) "Block" else "Unblock",
+                    style = MaterialTheme.typography.labelLarge,
+                    fontWeight = FontWeight.SemiBold,
+                  )
+                }
+
+                OutlinedButton(
+                  onClick = { pendingLogout = student },
+                  enabled = !uiState.isBusy,
+                  shape = RoundedCornerShape(12.dp),
+                  border = BorderStroke(1.dp, WarmOrange.copy(alpha = 0.50f)),
+                  colors = ButtonDefaults.outlinedButtonColors(contentColor = WarmOrange),
+                  contentPadding = PaddingValues(horizontal = 12.dp, vertical = 8.dp),
+                  modifier =
+                    Modifier.weight(1f)
+                      .defaultMinSize(minHeight = 48.dp)
+                      .testTag("logout_student_${student.id}"),
+                ) {
+                  Icon(
+                    imageVector = Icons.AutoMirrored.Rounded.Logout,
+                    contentDescription = "Log out student",
+                    modifier = Modifier.size(18.dp),
+                  )
+                  Spacer(Modifier.width(6.dp))
+                  Text(
+                    text = "Logout",
+                    style = MaterialTheme.typography.labelLarge,
+                    fontWeight = FontWeight.SemiBold,
+                  )
+                }
               }
             }
           }
         }
       }
       item { Spacer(Modifier.height(72.dp)) }
+      }
     }
   }
 
@@ -225,6 +305,7 @@ fun StudentManagementScreen(
     StudentFormDialog(
       existing = editingStudent,
       classes = snapshot.classes,
+      isBusy = uiState.isBusy,
       onSave = { name, email, pass, classId, active ->
         onSaveStudent(editingStudent?.id, name, email, pass, classId, active) {
           showCreateDialog = false
@@ -238,10 +319,84 @@ fun StudentManagementScreen(
     )
   }
 
+  pendingBlock?.let { student ->
+    val willBlock = student.isActive
+    AlertDialog(
+      onDismissRequest = { if (!uiState.isBusy) pendingBlock = null },
+      title = {
+        Text(
+          text = if (willBlock) "Block Student" else "Unblock Student",
+          style = MaterialTheme.typography.titleLarge,
+        )
+      },
+      text = {
+        Text(
+          text =
+            if (willBlock) {
+              "Block ${student.fullName}? They will be signed out immediately and unable to log in until unblocked."
+            } else {
+              "Unblock ${student.fullName}? They will be allowed to sign in again."
+            },
+          style = MaterialTheme.typography.bodyMedium,
+        )
+      },
+      confirmButton = {
+        Button(
+          onClick = {
+            onToggleBlockStudent(student.id, willBlock)
+            pendingBlock = null
+          },
+          enabled = !uiState.isBusy,
+          colors = ButtonDefaults.buttonColors(containerColor = if (willBlock) DangerRed else EmeraldGreen),
+          modifier = Modifier.testTag("confirm_block_student_button"),
+        ) {
+          Text(if (willBlock) "Block" else "Unblock", color = PureWhite)
+        }
+      },
+      dismissButton = {
+        TextButton(onClick = { pendingBlock = null }, enabled = !uiState.isBusy) {
+          Text("Cancel")
+        }
+      },
+    )
+  }
+
+  pendingLogout?.let { student ->
+    AlertDialog(
+      onDismissRequest = { if (!uiState.isBusy) pendingLogout = null },
+      title = { Text("Log Out Student", style = MaterialTheme.typography.titleLarge) },
+      text = {
+        Text(
+          text = "Force log out ${student.fullName} from all active sessions? They will need to sign in again.",
+          style = MaterialTheme.typography.bodyMedium,
+        )
+      },
+      confirmButton = {
+        Button(
+          onClick = {
+            onForceLogoutStudent(student.id)
+            pendingLogout = null
+          },
+          enabled = !uiState.isBusy,
+          colors = ButtonDefaults.buttonColors(containerColor = WarmOrange),
+          modifier = Modifier.testTag("confirm_logout_student_button"),
+        ) {
+          Text("Log Out", color = PureWhite)
+        }
+      },
+      dismissButton = {
+        TextButton(onClick = { pendingLogout = null }, enabled = !uiState.isBusy) {
+          Text("Cancel")
+        }
+      },
+    )
+  }
+
   pendingDelete?.let { student ->
     ConfirmDeleteDialog(
       title = "Remove Student",
       message = "Revoke NextGen access for ${student.fullName}?",
+      isBusy = uiState.isBusy,
       onConfirm = {
         onDeleteStudent(student.id)
         pendingDelete = null
@@ -256,6 +411,7 @@ fun StudentManagementScreen(
 private fun StudentFormDialog(
   existing: UserProfile?,
   classes: List<StudyClass>,
+  isBusy: Boolean,
   onSave: (String, String, String?, String?, Boolean) -> Unit,
   onDismiss: () -> Unit,
 ) {
@@ -269,13 +425,14 @@ private fun StudentFormDialog(
   var classMenuOpen by remember { mutableStateOf(false) }
 
   AlertDialog(
-    onDismissRequest = onDismiss,
+    onDismissRequest = { if (!isBusy) onDismiss() },
     title = { Text(if (existing == null) "Authorize New Student" else "Edit Student") },
     text = {
       Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
         OutlinedTextField(
           value = name,
           onValueChange = { name = it },
+          enabled = !isBusy,
           label = { Text("Full Name") },
           singleLine = true,
           modifier = Modifier.fillMaxWidth().testTag("student_name_input"),
@@ -284,27 +441,29 @@ private fun StudentFormDialog(
           value = email,
           onValueChange = { email = it },
           label = { Text("Student Email") },
-          enabled = existing == null,
+          enabled = existing == null && !isBusy,
           singleLine = true,
           modifier = Modifier.fillMaxWidth().testTag("student_email_input"),
         )
         OutlinedTextField(
           value = password,
           onValueChange = { password = it },
+          enabled = !isBusy,
           label = { Text(if (existing == null) "Initial Password (min 6 chars)" else "New Password (optional)") },
           singleLine = true,
           modifier = Modifier.fillMaxWidth().testTag("student_password_input"),
         )
         val selectedClass = classes.firstOrNull { it.id == selectedClassId }
         ExposedDropdownMenuBox(
-          expanded = classMenuOpen,
-          onExpandedChange = { classMenuOpen = !classMenuOpen },
+          expanded = classMenuOpen && !isBusy,
+          onExpandedChange = { if (!isBusy) classMenuOpen = !classMenuOpen },
         ) {
           val selectedName = selectedClass?.name ?: "All Classes (Unrestricted)"
           OutlinedTextField(
             value = selectedName,
             onValueChange = {},
             readOnly = true,
+            enabled = !isBusy,
             label = { Text("Assign Class") },
             trailingIcon = { ExposedDropdownMenuDefaults.TrailingIcon(expanded = classMenuOpen) },
             modifier = Modifier.fillMaxWidth().menuAnchor(MenuAnchorType.PrimaryNotEditable),
@@ -338,20 +497,27 @@ private fun StudentFormDialog(
           horizontalArrangement = Arrangement.SpaceBetween,
         ) {
           Text("Account Active", style = MaterialTheme.typography.bodyMedium)
-          Switch(checked = isActive, onCheckedChange = { isActive = it })
+          Switch(checked = isActive, onCheckedChange = { isActive = it }, enabled = !isBusy)
         }
       }
     },
     confirmButton = {
       Button(
         onClick = { onSave(name, email, password.takeIf { it.isNotBlank() }, selectedClassId, isActive) },
+        enabled = !isBusy,
         colors = ButtonDefaults.buttonColors(containerColor = RoyalPurple),
         modifier = Modifier.testTag("save_student_button"),
       ) {
-        Text("Save", color = PureWhite)
+        if (isBusy) {
+          CircularProgressIndicator(modifier = Modifier.size(16.dp), strokeWidth = 2.dp, color = PureWhite)
+          Spacer(Modifier.width(8.dp))
+          Text("Saving...", color = PureWhite)
+        } else {
+          Text("Save", color = PureWhite)
+        }
       }
     },
-    dismissButton = { TextButton(onClick = onDismiss) { Text("Cancel") } },
+    dismissButton = { TextButton(onClick = onDismiss, enabled = !isBusy) { Text("Cancel") } },
   )
 }
 

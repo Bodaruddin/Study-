@@ -19,13 +19,16 @@ import com.example.data.model.StudyVideo
 import com.example.data.model.UserProfile
 import com.example.data.model.UserRole
 import com.example.data.model.YouTubeMetadata
+import com.example.data.repository.StudentAccessStatus
 import com.example.data.repository.StudyHubRepository
 import java.io.File
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.catch
 import kotlinx.coroutines.flow.update
+import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 
 sealed interface AuthUiState {
@@ -87,7 +90,8 @@ class StudyHubViewModel(private val repository: StudyHubRepository) : ViewModel(
 
   private fun startObserving(session: AuthSession) {
     observerJob?.cancel()
-    _uiState.update { it.copy(isLoading = true, currentUser = session.user, errorMessage = null) }
+    val showLoading = !repository.hasInitialSnapshotLoaded()
+    _uiState.update { it.copy(isLoading = showLoading, currentUser = session.user, errorMessage = null) }
     observerJob =
       viewModelScope.launch {
         launch {
@@ -97,13 +101,30 @@ class StudyHubViewModel(private val repository: StudyHubRepository) : ViewModel(
             .collect { latestUser ->
               if (latestUser != null) {
                 if (!latestUser.isActive) {
-                  signOut()
-                  _uiState.update { it.copy(toastMessage = "Your account has been suspended by Admin.") }
+                  signOut("Your account has been blocked by Admin.")
                 } else {
                   _uiState.update { it.copy(currentUser = latestUser) }
                 }
               }
             }
+        }
+        if (session.user.role == UserRole.STUDENT) {
+          launch {
+            while (isActive) {
+              delay(20_000L)
+              when (repository.verifyStudentAccess()) {
+                StudentAccessStatus.BLOCKED -> {
+                  signOut("Your account has been blocked by Admin.")
+                  break
+                }
+                StudentAccessStatus.LOGGED_OUT -> {
+                  signOut("You have been logged out by Admin.")
+                  break
+                }
+                StudentAccessStatus.VALID -> Unit
+              }
+            }
+          }
         }
         repository
           .observeSnapshot(session.user.id, session.user.role, session.user.classId)
@@ -159,13 +180,13 @@ class StudyHubViewModel(private val repository: StudyHubRepository) : ViewModel(
     _authState.value = current.copy(error = null)
   }
 
-  fun signOut() {
+  fun signOut(message: String? = null) {
     observerJob?.cancel()
     observerJob = null
     viewModelScope.launch {
       repository.signOut()
       val hasAdmin = repository.hasAnyLocalAdmin()
-      _uiState.value = StudyHubUiState()
+      _uiState.value = StudyHubUiState(toastMessage = message)
       _authState.value =
         AuthUiState.Unauthenticated(
           hasLocalAdmin = hasAdmin,
@@ -227,14 +248,19 @@ class StudyHubViewModel(private val repository: StudyHubRepository) : ViewModel(
   }
 
   fun refreshData() {
+    if (_uiState.value.isBusy) return
     viewModelScope.launch {
       _uiState.update { it.copy(isBusy = true) }
-      val res = repository.refreshRemoteData()
-      _uiState.update {
-        it.copy(
-          isBusy = false,
-          toastMessage = if (res.isSuccess) "Synced latest content" else res.exceptionOrNull()?.message,
-        )
+      try {
+        val res = repository.refreshRemoteData()
+        _uiState.update {
+          it.copy(
+            isBusy = false,
+            toastMessage = if (res.isSuccess) "Synced latest content" else res.exceptionOrNull()?.message,
+          )
+        }
+      } finally {
+        _uiState.update { it.copy(isBusy = false) }
       }
     }
   }
@@ -383,6 +409,18 @@ class StudyHubViewModel(private val repository: StudyHubRepository) : ViewModel(
     }
   }
 
+  fun setStudentBlocked(studentId: String, blocked: Boolean) {
+    runMutation(if (blocked) "Student blocked and signed out" else "Student unblocked") {
+      repository.setStudentBlocked(studentId, blocked)
+    }
+  }
+
+  fun forceLogoutStudent(studentId: String) {
+    runMutation("Student logged out from active sessions") {
+      repository.forceLogoutStudent(studentId)
+    }
+  }
+
   fun deleteStudent(studentId: String) {
     runMutation("Student removed") { repository.deleteStudent(studentId) }
   }
@@ -461,34 +499,44 @@ class StudyHubViewModel(private val repository: StudyHubRepository) : ViewModel(
   }
 
   fun runDatabaseDiagnostics() {
+    if (_uiState.value.isBusy) return
     viewModelScope.launch {
       _uiState.update { it.copy(isBusy = true) }
-      val report = repository.runDatabaseDiagnostics(_uiState.value.snapshot)
-      _uiState.update {
-        it.copy(
-          isBusy = false,
-          diagnosticReport = report,
-          toastMessage =
-            if (report.checks.all { c -> c.isHealthy }) "All ${report.checks.size} database tables verified"
-            else "Some database checks reported issues",
-        )
+      try {
+        val report = repository.runDatabaseDiagnostics(_uiState.value.snapshot)
+        _uiState.update {
+          it.copy(
+            isBusy = false,
+            diagnosticReport = report,
+            toastMessage =
+              if (report.checks.all { c -> c.isHealthy }) "All ${report.checks.size} database tables verified"
+              else "Some database checks reported issues",
+          )
+        }
+      } finally {
+        _uiState.update { it.copy(isBusy = false) }
       }
     }
   }
 
   fun exportDatabaseBackup(uri: Uri) {
+    if (_uiState.value.isBusy) return
     viewModelScope.launch {
       _uiState.update { it.copy(isBusy = true) }
-      val json = repository.buildDatabaseBackupJson(_uiState.value.snapshot)
-      val res = repository.writeBackupToUri(uri, json)
-      _uiState.update {
-        it.copy(
-          isBusy = false,
-          toastMessage = res.fold(
-            onSuccess = { "Database JSON backup exported" },
-            onFailure = { err -> err.localizedMessage ?: "Export failed" },
-          ),
-        )
+      try {
+        val json = repository.buildDatabaseBackupJson(_uiState.value.snapshot)
+        val res = repository.writeBackupToUri(uri, json)
+        _uiState.update {
+          it.copy(
+            isBusy = false,
+            toastMessage = res.fold(
+              onSuccess = { "Database JSON backup exported" },
+              onFailure = { err -> err.localizedMessage ?: "Export failed" },
+            ),
+          )
+        }
+      } finally {
+        _uiState.update { it.copy(isBusy = false) }
       }
     }
   }
@@ -528,23 +576,28 @@ class StudyHubViewModel(private val repository: StudyHubRepository) : ViewModel(
     onDone: () -> Unit = {},
     block: suspend () -> Result<Unit>,
   ) {
+    if (_uiState.value.isBusy) return
     viewModelScope.launch {
       _uiState.update { it.copy(isBusy = true, errorMessage = null) }
-      val res = block()
-      res.fold(
-        onSuccess = {
-          _uiState.update { it.copy(isBusy = false, toastMessage = successMessage) }
-          onDone()
-        },
-        onFailure = { err ->
-          _uiState.update {
-            it.copy(
-              isBusy = false,
-              toastMessage = err.localizedMessage ?: "Operation failed.",
-            )
-          }
-        },
-      )
+      try {
+        val res = block()
+        res.fold(
+          onSuccess = {
+            _uiState.update { it.copy(isBusy = false, toastMessage = successMessage) }
+            onDone()
+          },
+          onFailure = { err ->
+            _uiState.update {
+              it.copy(
+                isBusy = false,
+                toastMessage = err.localizedMessage ?: "Operation failed.",
+              )
+            }
+          },
+        )
+      } finally {
+        _uiState.update { it.copy(isBusy = false) }
+      }
     }
   }
 
