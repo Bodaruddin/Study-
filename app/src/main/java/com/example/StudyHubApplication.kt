@@ -46,9 +46,18 @@ class StudyHubApplication : Application() {
           )
         }
       }
+    val migration2To3 =
+      object : Migration(2, 3) {
+        override fun migrate(db: SupportSQLiteDatabase) {
+          db.execSQL("ALTER TABLE `questions` ADD COLUMN `category` TEXT NOT NULL DEFAULT 'important'")
+          db.execSQL("ALTER TABLE `questions` ADD COLUMN `pdfUrl` TEXT NOT NULL DEFAULT ''")
+          db.execSQL("ALTER TABLE `questions` ADD COLUMN `storagePath` TEXT NOT NULL DEFAULT ''")
+          db.execSQL("ALTER TABLE `questions` ADD COLUMN `fileSizeBytes` INTEGER NOT NULL DEFAULT 0")
+        }
+      }
     val db =
       Room.databaseBuilder(applicationContext, StudyHubDatabase::class.java, "studyhub.db")
-        .addMigrations(migration1To2)
+        .addMigrations(migration1To2, migration2To3)
         .fallbackToDestructiveMigration(dropAllTables = false)
         .build()
 

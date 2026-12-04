@@ -992,7 +992,18 @@ fun ManageContentScreen(
                         color = RoyalPurple,
                       )
                       Text(
-                        text = if (q.options.isNotEmpty()) "MCQ (${q.options.size} options)" else "Short Q&A",
+                        text =
+                          buildString {
+                            append(q.category.shortLabel)
+                            append(" • ")
+                            append(
+                              when {
+                                q.hasPdf -> "PDF (${formatFileSize(q.fileSizeBytes)})"
+                                q.options.isNotEmpty() -> "MCQ (${q.options.size} options)"
+                                else -> "Short Q&A"
+                              }
+                            )
+                          },
                         style = MaterialTheme.typography.labelSmall,
                         color = MutedSlate,
                       )

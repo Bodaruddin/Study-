@@ -79,19 +79,52 @@ data class StudyVideo(
   val updatedAtMillis: Long = System.currentTimeMillis(),
 )
 
+enum class QuestionCategory(val raw: String, val label: String, val shortLabel: String) {
+  IMPORTANT("important", "Important Questions", "Important"),
+  PREVIOUS("previous", "Previous Questions", "Previous"),
+  PDF("pdf", "PDF Questions", "PDF");
+
+  companion object {
+    fun fromRaw(raw: String?): QuestionCategory =
+      entries.firstOrNull { it.raw.equals(raw, ignoreCase = true) } ?: IMPORTANT
+  }
+}
+
 data class StudyQuestion(
   val id: String,
   val classId: String,
   val subjectId: String,
   val chapterId: String,
+  val category: QuestionCategory = QuestionCategory.IMPORTANT,
   val questionText: String,
   val answerText: String = "",
   val options: List<String> = emptyList(),
   val correctOptionIndex: Int? = null,
+  val pdfUrl: String = "",
+  val storagePath: String = "",
+  val fileSizeBytes: Long = 0L,
   val isPublished: Boolean = true,
   val createdAtMillis: Long = System.currentTimeMillis(),
   val updatedAtMillis: Long = System.currentTimeMillis(),
-)
+) {
+  val hasPdf: Boolean get() = pdfUrl.isNotBlank() || storagePath.isNotBlank()
+
+  fun toViewerNote(): StudyNote =
+    StudyNote(
+      id = id,
+      classId = classId,
+      subjectId = subjectId,
+      chapterId = chapterId,
+      title = questionText,
+      description = answerText,
+      pdfUrl = pdfUrl,
+      storagePath = storagePath,
+      fileSizeBytes = fileSizeBytes,
+      isPublished = isPublished,
+      createdAtMillis = createdAtMillis,
+      updatedAtMillis = updatedAtMillis,
+    )
+}
 
 enum class BookmarkItemType(val raw: String) {
   NOTE("note"),

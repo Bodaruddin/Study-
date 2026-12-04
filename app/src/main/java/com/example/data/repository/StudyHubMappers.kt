@@ -17,6 +17,7 @@ import com.example.data.model.BookmarkItem
 import com.example.data.model.BookmarkItemType
 import com.example.data.model.Chapter
 import com.example.data.model.DownloadedNote
+import com.example.data.model.QuestionCategory
 import com.example.data.model.StudyClass
 import com.example.data.model.StudyNote
 import com.example.data.model.StudyQuestion
@@ -111,10 +112,14 @@ fun QuestionEntity.toDomain() =
     classId = classId,
     subjectId = subjectId,
     chapterId = chapterId,
+    category = QuestionCategory.fromRaw(category),
     questionText = questionText,
     answerText = answerText,
     options = parseOptionsJson(optionsJson),
     correctOptionIndex = correctOptionIndex,
+    pdfUrl = pdfUrl,
+    storagePath = storagePath,
+    fileSizeBytes = fileSizeBytes,
     isPublished = isPublished,
     createdAtMillis = createdAtMillis,
     updatedAtMillis = updatedAtMillis,
@@ -165,10 +170,14 @@ fun SupabaseQuestionDto.toDomain() =
     classId = classId,
     subjectId = subjectId,
     chapterId = chapterId,
+    category = QuestionCategory.fromRaw(category),
     questionText = questionText,
     answerText = answerText,
     options = options.filter { it.isNotBlank() },
     correctOptionIndex = correctOptionIndex,
+    pdfUrl = pdfUrl,
+    storagePath = storagePath,
+    fileSizeBytes = fileSizeBytes,
     isPublished = isPublished,
     createdAtMillis = parseIsoTimestampMillis(createdAt),
     updatedAtMillis = parseIsoTimestampMillis(updatedAt),

@@ -119,6 +119,7 @@ fun StudentDashboardScreen(
   onOpenNote: (StudyNote) -> Unit,
   onDownloadNote: (StudyNote, String, String) -> Unit,
   onOpenVideo: (StudyVideo) -> Unit,
+  onMyDownloadsClick: () -> Unit = {},
 ) {
   val snapshot = uiState.snapshot
   var searchText by remember { mutableStateOf("") }
@@ -394,6 +395,65 @@ fun StudentDashboardScreen(
             if (idx < recentContent.lastIndex) {
               HorizontalDivider(
                 modifier = Modifier.padding(vertical = 10.dp),
+                color = CardBorderLight.copy(alpha = 0.7f),
+              )
+            }
+          }
+        }
+      }
+    }
+
+    if (snapshot.downloadedNotes.isNotEmpty()) {
+      item {
+        SectionContainerCard(
+          title = "Offline Downloads (${snapshot.downloadedNotes.size})",
+          icon = Icons.Rounded.DownloadDone,
+          actionText = "View All",
+          onActionClick = onMyDownloadsClick,
+        ) {
+          val previewDownloads = snapshot.downloadedNotes.take(3)
+          previewDownloads.forEachIndexed { idx, dl ->
+            val resolvedNote =
+              snapshot.notes.firstOrNull { it.id == dl.noteId }
+                ?: snapshot.questions.firstOrNull { it.id == dl.noteId }?.toViewerNote()
+                ?: StudyNote(
+                  id = dl.noteId,
+                  classId = "",
+                  subjectId = "",
+                  chapterId = "",
+                  title = dl.title,
+                  pdfUrl = dl.localFilePath,
+                  fileSizeBytes = dl.fileSizeBytes,
+                  createdAtMillis = dl.downloadedAtMillis,
+                )
+            Row(
+              modifier =
+                Modifier
+                  .fillMaxWidth()
+                  .clickable { onOpenNote(resolvedNote) }
+                  .padding(vertical = 4.dp)
+                  .testTag("dashboard_offline_download_${dl.noteId}"),
+              verticalAlignment = Alignment.CenterVertically,
+            ) {
+              Box(
+                modifier = Modifier.size(44.dp).clip(RoundedCornerShape(12.dp)).background(Color(0xFFDCFCE7)),
+                contentAlignment = Alignment.Center,
+              ) {
+                Icon(Icons.Rounded.DownloadDone, contentDescription = null, tint = EmeraldGreen, modifier = Modifier.size(22.dp))
+              }
+              Spacer(Modifier.width(12.dp))
+              Column(modifier = Modifier.weight(1f)) {
+                Text(dl.title, style = MaterialTheme.typography.titleSmall, color = DarkNavy, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                Text(
+                  "${dl.subjectName.ifBlank { "Offline PDF" }} • ${formatFileSize(dl.fileSizeBytes)}",
+                  style = MaterialTheme.typography.bodySmall,
+                  color = SlateText,
+                )
+              }
+            }
+            if (idx < previewDownloads.lastIndex) {
+              HorizontalDivider(
+                modifier = Modifier.padding(vertical = 8.dp),
                 color = CardBorderLight.copy(alpha = 0.7f),
               )
             }

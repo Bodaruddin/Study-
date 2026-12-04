@@ -113,20 +113,29 @@ create table if not exists public.videos (
   updated_at timestamptz not null default now()
 );
 
--- 6b. Practice & Important Questions
+-- 6b. Practice, Previous & Important / PDF Questions
 create table if not exists public.questions (
   id uuid primary key default gen_random_uuid(),
   class_id uuid not null references public.classes(id) on delete cascade,
   subject_id uuid not null references public.subjects(id) on delete cascade,
   chapter_id uuid not null references public.chapters(id) on delete cascade,
+  category text not null check (category in ('important', 'previous', 'pdf')) default 'important',
   question_text text not null,
   answer_text text not null default '',
   options jsonb not null default '[]'::jsonb,
   correct_option_index int null,
+  pdf_url text not null default '',
+  storage_path text not null default '',
+  file_size_bytes bigint not null default 0,
   is_published boolean not null default true,
   created_at timestamptz not null default now(),
   updated_at timestamptz not null default now()
 );
+
+alter table public.questions add column if not exists category text not null default 'important';
+alter table public.questions add column if not exists pdf_url text not null default '';
+alter table public.questions add column if not exists storage_path text not null default '';
+alter table public.questions add column if not exists file_size_bytes bigint not null default 0;
 
 -- 7. Bookmarks (per-user private)
 create table if not exists public.bookmarks (

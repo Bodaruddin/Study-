@@ -27,6 +27,7 @@ import com.example.data.model.Chapter
 import com.example.data.model.DatabaseDiagnosticReport
 import com.example.data.model.DatabaseTableCheck
 import com.example.data.model.DownloadedNote
+import com.example.data.model.QuestionCategory
 import com.example.data.model.StudyClass
 import com.example.data.model.StudyHubSnapshot
 import com.example.data.model.StudyNote
@@ -107,6 +108,7 @@ internal object StudySnapshotFilter {
 
     val allowedNoteIds = notes.map { it.id }.toSet()
     val allowedVideoIds = videos.map { it.id }.toSet()
+    val allowedQuestionIds = questions.map { it.id }.toSet()
 
     val bookmarks =
       if (allowedClass == null) {
@@ -120,12 +122,15 @@ internal object StudySnapshotFilter {
         }
       }
 
+    val hasLoadedRemoteCatalog =
+      snapshot.classes.isNotEmpty() || snapshot.notes.isNotEmpty() || snapshot.questions.isNotEmpty()
     val downloadedNotes =
-      if (allowedClass == null) {
+      if (allowedClass == null || !hasLoadedRemoteCatalog) {
         snapshot.downloadedNotes
       } else {
         snapshot.downloadedNotes.filter { dl ->
           allowedNoteIds.contains(dl.noteId) ||
+            allowedQuestionIds.contains(dl.noteId) ||
             (!allowedClassName.isNullOrBlank() && dl.className.trim().equals(allowedClassName, ignoreCase = true))
         }
       }
@@ -219,15 +224,7 @@ class StudyHubRepository(
       return null
     }
     _currentSession.value = saved
-    if (remoteConfigured && saved.accessToken.isNotBlank()) {
-      val result = refreshRemoteData()
-      if (result.isFailure && saved.refreshToken.isNotBlank()) {
-        val refreshed = tryRefreshToken()
-        if (refreshed) {
-          refreshRemoteData()
-        }
-      }
-    } else if (!remoteConfigured) {
+    if (!remoteConfigured) {
       val freshLocal = dao.findUserById(saved.user.id)?.toDomain()
       if (freshLocal != null) {
         val updated = saved.copy(user = freshLocal)
@@ -236,6 +233,18 @@ class StudyHubRepository(
       }
     }
     return _currentSession.value
+  }
+
+  suspend fun syncRemoteOnLaunch() {
+    val saved = _currentSession.value ?: return
+    if (!_isRemoteMode.value || saved.accessToken.isBlank()) return
+    val result = refreshRemoteData()
+    if (result.isFailure && saved.refreshToken.isNotBlank()) {
+      val refreshed = tryRefreshToken()
+      if (refreshed) {
+        refreshRemoteData()
+      }
+    }
   }
 
   suspend fun connectSupabaseDatabase(rawUrl: String, rawAnonKey: String): Result<String> {
@@ -1385,6 +1394,7 @@ class StudyHubRepository(
       runCatching {
         dao.deleteNotesForChapter(chapterId)
         dao.deleteVideosForChapter(chapterId)
+        dao.deleteQuestionsForChapter(chapterId)
         dao.deleteChapter(chapterId)
       }
     }
@@ -1662,20 +1672,26 @@ class StudyHubRepository(
     classId: String,
     subjectId: String,
     chapterId: String,
+    category: QuestionCategory,
     questionText: String,
     answerText: String,
     options: List<String>,
     correctOptionIndex: Int?,
+    pickedPdf: PickedPdfFile?,
     isPublished: Boolean,
   ): Result<Unit> {
     val cleanQ = questionText.trim()
     val cleanA = answerText.trim()
     val cleanOptions = options.map { it.trim() }.filter { it.isNotBlank() }
+    val hasPdfAfterSave = pickedPdf != null || (existingQuestion?.hasPdf == true)
     if (classId.isBlank() || subjectId.isBlank() || chapterId.isBlank() || cleanQ.isBlank()) {
-      return Result.failure(IllegalArgumentException("Select class, subject, chapter and enter a question."))
+      return Result.failure(IllegalArgumentException("Select class, subject, chapter and enter a title or question."))
     }
-    if (cleanOptions.isEmpty() && cleanA.isBlank()) {
-      return Result.failure(IllegalArgumentException("Enter an answer or MCQ options."))
+    if (category == QuestionCategory.PDF && !hasPdfAfterSave) {
+      return Result.failure(IllegalArgumentException("Please select a PDF file for PDF Questions."))
+    }
+    if (!hasPdfAfterSave && cleanOptions.isEmpty() && cleanA.isBlank()) {
+      return Result.failure(IllegalArgumentException("Enter an answer, MCQ options, or attach a PDF file."))
     }
     val validCorrectIdx =
       if (cleanOptions.isNotEmpty()) (correctOptionIndex ?: 0).coerceIn(0, cleanOptions.lastIndex)
@@ -1686,21 +1702,70 @@ class StudyHubRepository(
     return if (api != null) {
       withContext(Dispatchers.IO) {
         runCatching {
+          var pdfUrl = existingQuestion?.pdfUrl.orEmpty()
+          var storagePath = existingQuestion?.storagePath.orEmpty()
+          var fileSize = existingQuestion?.fileSizeBytes ?: 0L
+
+          if (pickedPdf != null) {
+            storagePath = "questions/$id.pdf"
+            val body = pickedPdf.bytes.toRequestBody("application/pdf".toMediaType())
+            val uploadRes =
+              withValidBearer { bearer ->
+                api.uploadStorageObject(
+                  objectPath = storagePath,
+                  apiKey = SupabaseConfig.anonKey,
+                  bearer = bearer,
+                  contentType = "application/pdf",
+                  fileBody = body,
+                )
+              }
+            if (!uploadRes.isSuccessful) error("Question PDF upload failed (${uploadRes.code()})")
+            pdfUrl = "${SupabaseConfig.url}/storage/v1/object/authenticated/study-materials/$storagePath"
+            fileSize = pickedPdf.fileSizeBytes
+          }
+
           val payload =
             mapOf(
               "class_id" to classId,
               "subject_id" to subjectId,
               "chapter_id" to chapterId,
+              "category" to category.raw,
               "question_text" to cleanQ,
               "answer_text" to cleanA,
               "options" to cleanOptions,
               "correct_option_index" to validCorrectIdx,
+              "pdf_url" to pdfUrl,
+              "storage_path" to storagePath,
+              "file_size_bytes" to fileSize,
               "is_published" to isPublished,
             )
           if (existingQuestion == null) {
-            val res = api.createQuestion(SupabaseConfig.anonKey, requireBearer(), body = payload)
+            var res = withValidBearer { bearer -> api.createQuestion(SupabaseConfig.anonKey, bearer, body = payload) }
             if (!res.isSuccessful) {
-              error("Question save failed (${res.code()}). Run updated supabase/schema.sql if questions table is missing.")
+              val rawErr = res.errorBody()?.string().orEmpty()
+              val missingNewCols =
+                res.code() == 400 ||
+                  rawErr.contains("PGRST204", ignoreCase = true) ||
+                  rawErr.contains("42703", ignoreCase = true)
+              if (missingNewCols && category == QuestionCategory.IMPORTANT && !hasPdfAfterSave) {
+                val legacyPayload =
+                  mapOf(
+                    "class_id" to classId,
+                    "subject_id" to subjectId,
+                    "chapter_id" to chapterId,
+                    "question_text" to cleanQ,
+                    "answer_text" to cleanA,
+                    "options" to cleanOptions,
+                    "correct_option_index" to validCorrectIdx,
+                    "is_published" to isPublished,
+                  )
+                res = withValidBearer { bearer -> api.createQuestion(SupabaseConfig.anonKey, bearer, body = legacyPayload) }
+              } else if (missingNewCols) {
+                error("Run the updated supabase/schema.sql in Supabase SQL Editor to enable PDF & categorized questions.")
+              }
+            }
+            if (!res.isSuccessful) {
+              error("Question save failed (${res.code()}). Run updated supabase/schema.sql if questions table is outdated.")
             }
             val created = res.body()?.firstOrNull()?.toDomain()
             if (created != null) {
@@ -1709,9 +1774,32 @@ class StudyHubRepository(
               refreshRemoteData()
             }
           } else {
-            val res = api.updateQuestion(SupabaseConfig.anonKey, requireBearer(), "eq.$id", body = payload)
+            var res = withValidBearer { bearer -> api.updateQuestion(SupabaseConfig.anonKey, bearer, "eq.$id", body = payload) }
             if (!res.isSuccessful) {
-              error("Question save failed (${res.code()}). Run updated supabase/schema.sql if questions table is missing.")
+              val rawErr = res.errorBody()?.string().orEmpty()
+              val missingNewCols =
+                res.code() == 400 ||
+                  rawErr.contains("PGRST204", ignoreCase = true) ||
+                  rawErr.contains("42703", ignoreCase = true)
+              if (missingNewCols && category == QuestionCategory.IMPORTANT && !hasPdfAfterSave) {
+                val legacyPayload =
+                  mapOf(
+                    "class_id" to classId,
+                    "subject_id" to subjectId,
+                    "chapter_id" to chapterId,
+                    "question_text" to cleanQ,
+                    "answer_text" to cleanA,
+                    "options" to cleanOptions,
+                    "correct_option_index" to validCorrectIdx,
+                    "is_published" to isPublished,
+                  )
+                res = withValidBearer { bearer -> api.updateQuestion(SupabaseConfig.anonKey, bearer, "eq.$id", body = legacyPayload) }
+              } else if (missingNewCols) {
+                error("Run the updated supabase/schema.sql in Supabase SQL Editor to enable PDF & categorized questions.")
+              }
+            }
+            if (!res.isSuccessful) {
+              error("Question save failed (${res.code()}). Run updated supabase/schema.sql if questions table is outdated.")
             }
             _remoteSnapshot.update { snap ->
               snap.copy(
@@ -1722,10 +1810,14 @@ class StudyHubRepository(
                         classId = classId,
                         subjectId = subjectId,
                         chapterId = chapterId,
+                        category = category,
                         questionText = cleanQ,
                         answerText = cleanA,
                         options = cleanOptions,
                         correctOptionIndex = validCorrectIdx,
+                        pdfUrl = pdfUrl,
+                        storagePath = storagePath,
+                        fileSizeBytes = fileSize,
                         isPublished = isPublished,
                         updatedAtMillis = now,
                       )
@@ -1739,16 +1831,23 @@ class StudyHubRepository(
       }
     } else {
       runCatching {
+        val file = if (pickedPdf != null) pdfManager.saveLocalUpload("question_$id", pickedPdf.bytes) else null
+        val pdfPath = file?.absolutePath ?: existingQuestion?.pdfUrl.orEmpty()
+        val size = pickedPdf?.fileSizeBytes ?: existingQuestion?.fileSizeBytes ?: 0L
         dao.upsertQuestion(
           QuestionEntity(
             id = id,
             classId = classId,
             subjectId = subjectId,
             chapterId = chapterId,
+            category = category.raw,
             questionText = cleanQ,
             answerText = cleanA,
             optionsJson = encodeOptionsJson(cleanOptions),
             correctOptionIndex = validCorrectIdx,
+            pdfUrl = pdfPath,
+            storagePath = pdfPath,
+            fileSizeBytes = size,
             isPublished = isPublished,
             createdAtMillis = existingQuestion?.createdAtMillis ?: now,
             updatedAtMillis = now,

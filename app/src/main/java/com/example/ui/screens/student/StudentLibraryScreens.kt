@@ -161,12 +161,74 @@ fun StudentNotesScreen(
     }
 
     if (filtered.isEmpty()) {
-      item {
-        EmptyStateCard(
-          icon = Icons.Rounded.Description,
-          title = "No notes available",
-          message = "PDF study notes uploaded by your Administrator will appear here.",
-        )
+      if (snap.notes.isEmpty() && snap.downloadedNotes.isNotEmpty()) {
+        val matchingDownloads =
+          snap.downloadedNotes.filter { dl ->
+            searchQuery.isBlank() ||
+              dl.title.contains(searchQuery, ignoreCase = true) ||
+              dl.subjectName.contains(searchQuery, ignoreCase = true)
+          }
+        item {
+          BadgePill(
+            text = "Offline Mode • Showing Downloaded PDFs",
+            bg = SoftMint,
+            fg = EmeraldGreen,
+          )
+        }
+        items(matchingDownloads, key = { "offline_${it.noteId}" }) { dl ->
+          val note =
+            StudyNote(
+              id = dl.noteId,
+              classId = "",
+              subjectId = "",
+              chapterId = "",
+              title = dl.title,
+              pdfUrl = dl.localFilePath,
+              fileSizeBytes = dl.fileSizeBytes,
+              createdAtMillis = dl.downloadedAtMillis,
+            )
+          Surface(
+            modifier =
+              Modifier
+                .fillMaxWidth()
+                .shadow(6.dp, RoundedCornerShape(18.dp))
+                .clickable { onOpenNote(note) }
+                .testTag("offline_note_card_${dl.noteId}"),
+            shape = RoundedCornerShape(18.dp),
+            color = PureWhite,
+          ) {
+            Row(modifier = Modifier.padding(14.dp), verticalAlignment = Alignment.CenterVertically) {
+              Box(
+                modifier = Modifier.size(48.dp).clip(RoundedCornerShape(14.dp)).background(SoftMint),
+                contentAlignment = Alignment.Center,
+              ) {
+                Icon(Icons.Rounded.DownloadDone, contentDescription = null, tint = EmeraldGreen)
+              }
+              Spacer(Modifier.width(12.dp))
+              Column(modifier = Modifier.weight(1f)) {
+                Text(dl.title, style = MaterialTheme.typography.titleSmall, color = DarkNavy, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                Spacer(Modifier.height(4.dp))
+                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                  BadgePill(text = dl.subjectName.ifBlank { "Offline PDF" }, bg = SoftLavender, fg = RoyalPurple)
+                  Text(
+                    "${formatFileSize(dl.fileSizeBytes)} • ${formatDateShort(dl.downloadedAtMillis)}",
+                    style = MaterialTheme.typography.labelSmall,
+                    color = MutedSlate,
+                  )
+                }
+              }
+              Icon(Icons.AutoMirrored.Rounded.KeyboardArrowRight, contentDescription = "Open offline PDF", tint = RoyalPurple)
+            }
+          }
+        }
+      } else {
+        item {
+          EmptyStateCard(
+            icon = Icons.Rounded.Description,
+            title = "No notes available",
+            message = "PDF study notes uploaded by your Administrator will appear here.",
+          )
+        }
       }
     } else {
       items(filtered, key = { it.id }) { note ->
@@ -663,6 +725,7 @@ fun DownloadedNotesScreen(
 ) {
   val downloads = uiState.snapshot.downloadedNotes
   val noteMap = remember(uiState.snapshot.notes) { uiState.snapshot.notes.associateBy { it.id } }
+  val questionMap = remember(uiState.snapshot.questions) { uiState.snapshot.questions.associateBy { it.id } }
 
   StudyHubPastelBackground {
     Scaffold(
@@ -686,11 +749,13 @@ fun DownloadedNotesScreen(
           items(downloads, key = { it.noteId }) { item ->
             Surface(
               modifier =
-                Modifier.fillMaxWidth()
+                Modifier
+                  .fillMaxWidth()
                   .shadow(6.dp, RoundedCornerShape(18.dp))
                   .clickable {
                     val note =
                       noteMap[item.noteId]
+                        ?: questionMap[item.noteId]?.toViewerNote()
                         ?: StudyNote(
                           id = item.noteId,
                           classId = "",
@@ -699,9 +764,11 @@ fun DownloadedNotesScreen(
                           title = item.title,
                           pdfUrl = item.localFilePath,
                           fileSizeBytes = item.fileSizeBytes,
+                          createdAtMillis = item.downloadedAtMillis,
                         )
                     onOpenNote(note)
-                  },
+                  }
+                  .testTag("downloaded_note_card_${item.noteId}"),
               shape = RoundedCornerShape(18.dp),
               color = PureWhite,
             ) {
@@ -715,13 +782,22 @@ fun DownloadedNotesScreen(
                 Spacer(Modifier.width(12.dp))
                 Column(modifier = Modifier.weight(1f)) {
                   Text(item.title, style = MaterialTheme.typography.titleSmall, color = DarkNavy)
+                  val subtitleParts =
+                    listOfNotNull(
+                      item.subjectName.takeIf { it.isNotBlank() },
+                      item.className.takeIf { it.isNotBlank() },
+                      formatFileSize(item.fileSizeBytes),
+                    ).joinToString(" • ")
                   Text(
-                    "${item.subjectName} • ${formatFileSize(item.fileSizeBytes)}",
+                    subtitleParts,
                     style = MaterialTheme.typography.bodySmall,
                     color = MutedSlate,
                   )
                 }
-                IconButton(onClick = { onRemoveDownload(item.noteId) }) {
+                IconButton(
+                  onClick = { onRemoveDownload(item.noteId) },
+                  modifier = Modifier.testTag("remove_download_${item.noteId}"),
+                ) {
                   Icon(Icons.Rounded.Delete, contentDescription = "Remove download", tint = DangerRed)
                 }
               }

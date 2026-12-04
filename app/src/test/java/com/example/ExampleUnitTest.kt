@@ -6,6 +6,7 @@ import com.example.data.model.BookmarkItem
 import com.example.data.model.BookmarkItemType
 import com.example.data.model.Chapter
 import com.example.data.model.DownloadedNote
+import com.example.data.model.QuestionCategory
 import com.example.data.model.StudyClass
 import com.example.data.model.StudyHubSnapshot
 import com.example.data.model.StudyNote
@@ -98,7 +99,17 @@ class ExampleUnitTest {
         questions =
           listOf(
             StudyQuestion(id = "q-9", classId = "cls-9", subjectId = "sub-9-math", chapterId = "ch-9", questionText = "Class 9 Q", answerText = "9"),
-            StudyQuestion(id = "q-10-pub", classId = "cls-10", subjectId = "sub-10-math", chapterId = "ch-10", questionText = "Class 10 Q", answerText = "10"),
+            StudyQuestion(
+              id = "q-10-pub",
+              classId = "cls-10",
+              subjectId = "sub-10-math",
+              chapterId = "ch-10",
+              category = QuestionCategory.PDF,
+              questionText = "Class 10 PDF Q",
+              pdfUrl = "https://demo.supabase.co/questions/q-10-pub.pdf",
+              storagePath = "questions/q-10-pub.pdf",
+              fileSizeBytes = 512,
+            ),
             StudyQuestion(id = "q-10-draft", classId = "cls-10", subjectId = "sub-10-math", chapterId = "ch-10", questionText = "Draft 10 Q", answerText = "10", isPublished = false),
           ),
         bookmarks =
@@ -112,6 +123,7 @@ class ExampleUnitTest {
           listOf(
             DownloadedNote(noteId = "note-9", title = "Class 9 Notes", subjectName = "Math 9", className = "Class 9th", localFilePath = "/tmp/9.pdf", fileSizeBytes = 100, downloadedAtMillis = 1),
             DownloadedNote(noteId = "note-10-pub", title = "Class 10 Notes", subjectName = "Mathematics", className = "Class 10th", localFilePath = "/tmp/10.pdf", fileSizeBytes = 200, downloadedAtMillis = 2),
+            DownloadedNote(noteId = "q-10-pub", title = "Class 10 PDF Q", subjectName = "Mathematics", className = "Class 10th", localFilePath = "/tmp/q10.pdf", fileSizeBytes = 512, downloadedAtMillis = 3),
           ),
         notifications =
           listOf(
@@ -131,7 +143,7 @@ class ExampleUnitTest {
     assertEquals(listOf("vid-10-pub"), filtered.videos.map { it.id })
     assertEquals(listOf("q-10-pub"), filtered.questions.map { it.id })
     assertEquals(listOf("bm-2", "bm-4"), filtered.bookmarks.map { it.id })
-    assertEquals(listOf("note-10-pub"), filtered.downloadedNotes.map { it.noteId })
+    assertEquals(listOf("note-10-pub", "q-10-pub"), filtered.downloadedNotes.map { it.noteId })
     assertEquals(listOf("n-all", "n-10"), filtered.notifications.map { it.id })
 
     val adminFiltered = StudySnapshotFilter.filterForRole(snapshot, UserRole.ADMIN, null)
@@ -151,5 +163,56 @@ class ExampleUnitTest {
   fun loginIdentifier_resolvesNameAndEmail() {
     assertEquals("momrooj@nextgen.local", StudyHubRepository.resolveSupabaseLoginEmail("Momrooj"))
     assertEquals("momroojali35@gmail.com", StudyHubRepository.resolveSupabaseLoginEmail("  MomroojAli35@gmail.com "))
+  }
+
+  @Test
+  fun questionCategory_parsesRawAndConvertsPdfQuestionToViewerNote() {
+    assertEquals(QuestionCategory.PDF, QuestionCategory.fromRaw("pdf"))
+    assertEquals(QuestionCategory.PREVIOUS, QuestionCategory.fromRaw("PREVIOUS"))
+    assertEquals(QuestionCategory.IMPORTANT, QuestionCategory.fromRaw("important"))
+    assertEquals(QuestionCategory.IMPORTANT, QuestionCategory.fromRaw(null))
+
+    val pdfQuestion =
+      StudyQuestion(
+        id = "q-pdf-1",
+        classId = "cls-10",
+        subjectId = "sub-10",
+        chapterId = "ch-10",
+        category = QuestionCategory.PREVIOUS,
+        questionText = "2024 Board Paper Set A",
+        answerText = "All sections solved",
+        pdfUrl = "https://example.com/paper.pdf",
+        storagePath = "questions/q-pdf-1.pdf",
+        fileSizeBytes = 2048L,
+      )
+    assertTrue(pdfQuestion.hasPdf)
+    val viewerNote = pdfQuestion.toViewerNote()
+    assertEquals("q-pdf-1", viewerNote.id)
+    assertEquals("2024 Board Paper Set A", viewerNote.title)
+    assertEquals("All sections solved", viewerNote.description)
+    assertEquals("questions/q-pdf-1.pdf", viewerNote.storagePath)
+    assertEquals(2048L, viewerNote.fileSizeBytes)
+  }
+
+  @Test
+  fun snapshotFilter_preservesOfflineDownloadsWhenRemoteCatalogIsEmpty() {
+    val offlineSnapshot =
+      StudyHubSnapshot(
+        downloadedNotes =
+          listOf(
+            DownloadedNote(
+              noteId = "note-10-offline",
+              title = "Offline Chapter 1",
+              subjectName = "Mathematics",
+              className = "Class 10th",
+              localFilePath = "/tmp/offline1.pdf",
+              fileSizeBytes = 1024L,
+              downloadedAtMillis = 100L,
+            ),
+          ),
+      )
+
+    val filtered = StudySnapshotFilter.filterForRole(offlineSnapshot, UserRole.STUDENT, "cls-10")
+    assertEquals(listOf("note-10-offline"), filtered.downloadedNotes.map { it.noteId })
   }
 }

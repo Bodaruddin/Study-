@@ -12,6 +12,7 @@ import com.example.data.model.AppSettings
 import com.example.data.model.AuthSession
 import com.example.data.model.BookmarkItemType
 import com.example.data.model.DatabaseDiagnosticReport
+import com.example.data.model.QuestionCategory
 import com.example.data.model.StudyHubSnapshot
 import com.example.data.model.StudyNote
 import com.example.data.model.StudyQuestion
@@ -94,6 +95,9 @@ class StudyHubViewModel(private val repository: StudyHubRepository) : ViewModel(
     _uiState.update { it.copy(isLoading = showLoading, currentUser = session.user, errorMessage = null) }
     observerJob =
       viewModelScope.launch {
+        if (!repository.hasInitialSnapshotLoaded()) {
+          launch { repository.syncRemoteOnLaunch() }
+        }
         launch {
           repository
             .observeCurrentUser(session.user.id)
@@ -369,23 +373,33 @@ class StudyHubViewModel(private val repository: StudyHubRepository) : ViewModel(
     classId: String,
     subjectId: String,
     chapterId: String,
+    category: QuestionCategory,
     questionText: String,
     answerText: String,
     options: List<String>,
     correctOptionIndex: Int?,
+    pickedPdf: PickedPdfFile?,
     isPublished: Boolean,
     onDone: () -> Unit = {},
   ) {
-    runMutation(if (existingQuestion == null) "Question added" else "Question updated", onDone) {
+    val label =
+      when {
+        existingQuestion != null -> "Question updated"
+        pickedPdf != null || category == QuestionCategory.PDF -> "PDF Question uploaded"
+        else -> "Question added"
+      }
+    runMutation(label, onDone) {
       repository.saveQuestion(
         existingQuestion,
         classId,
         subjectId,
         chapterId,
+        category,
         questionText,
         answerText,
         options,
         correctOptionIndex,
+        pickedPdf,
         isPublished,
       )
     }

@@ -136,7 +136,12 @@ private sealed interface StudentSubRoute {
   data object BrowseCurriculum : StudentSubRoute
   data class SubjectDetail(val subject: Subject) : StudentSubRoute
   data class ChapterDetail(val chapter: Chapter, val parentSubject: Subject? = null) : StudentSubRoute
-  data class PdfViewer(val note: StudyNote) : StudentSubRoute
+  data class PdfViewer(
+    val note: StudyNote,
+    val returnToQuestions: Boolean = false,
+    val returnToDownloads: Boolean = false,
+    val showBookmark: Boolean = true,
+  ) : StudentSubRoute
   data class VideoPlayer(val video: StudyVideo) : StudentSubRoute
   data object Bookmarks : StudentSubRoute
   data object DownloadedNotes : StudentSubRoute
@@ -321,8 +326,9 @@ private fun AdminPanelHost(
         openAddInitially = route.openAddInitially,
         initialEditQuestion = route.initialEditQuestion,
         onBack = { subRoute = AdminSubRoute.None },
-        onSaveQuestion = { existing, clsId, subId, chId, qText, aText, opts, correctIdx, pub, done ->
-          viewModel.saveQuestion(existing, clsId, subId, chId, qText, aText, opts, correctIdx, pub, done)
+        onReadPickedPdf = { uri -> viewModel.readPickedPdf(uri) },
+        onSaveQuestion = { existing, clsId, subId, chId, cat, qText, aText, opts, correctIdx, pickedPdf, pub, done ->
+          viewModel.saveQuestion(existing, clsId, subId, chId, cat, qText, aText, opts, correctIdx, pickedPdf, pub, done)
         },
         onDeleteQuestion = { viewModel.deleteQuestion(it) },
       )
@@ -573,6 +579,12 @@ private fun StudentPanelHost(
         when (val current = subRoute) {
           is StudentSubRoute.ChapterDetail ->
             current.parentSubject?.let { StudentSubRoute.SubjectDetail(it) } ?: StudentSubRoute.None
+          is StudentSubRoute.PdfViewer ->
+            when {
+              current.returnToQuestions -> StudentSubRoute.Questions
+              current.returnToDownloads -> StudentSubRoute.DownloadedNotes
+              else -> StudentSubRoute.None
+            }
           else -> StudentSubRoute.None
         }
     }
@@ -644,18 +656,27 @@ private fun StudentPanelHost(
       )
     }
     is StudentSubRoute.PdfViewer -> {
-      val subName = subjectMap[route.note.subjectId]?.name ?: "Notes"
-      val clsName = classMap[route.note.classId]?.name ?: "Class"
+      val dlMeta = uiState.snapshot.downloadedNotes.firstOrNull { it.noteId == route.note.id }
+      val subName = subjectMap[route.note.subjectId]?.name ?: dlMeta?.subjectName?.ifBlank { null } ?: "Notes"
+      val clsName = classMap[route.note.classId]?.name ?: dlMeta?.className?.ifBlank { null } ?: "Class"
       PdfViewerScreen(
         note = route.note,
         subjectName = subName,
         className = clsName,
         isBookmarked = noteBookmarks.contains(route.note.id),
         isDownloaded = downloadedIds.contains(route.note.id),
-        onBack = { subRoute = StudentSubRoute.None },
+        onBack = {
+          subRoute =
+            when {
+              route.returnToQuestions -> StudentSubRoute.Questions
+              route.returnToDownloads -> StudentSubRoute.DownloadedNotes
+              else -> StudentSubRoute.None
+            }
+        },
         onResolvePdf = { viewModel.resolveNotePdfForViewing(it) },
         onDownload = { viewModel.downloadNote(route.note, subName, clsName) },
         onToggleBookmark = { viewModel.toggleBookmark(BookmarkItemType.NOTE, route.note.id) },
+        showBookmark = route.showBookmark,
       )
     }
     is StudentSubRoute.VideoPlayer -> {
@@ -684,7 +705,7 @@ private fun StudentPanelHost(
       DownloadedNotesScreen(
         uiState = uiState,
         onBack = { subRoute = StudentSubRoute.None },
-        onOpenNote = { subRoute = StudentSubRoute.PdfViewer(it) },
+        onOpenNote = { subRoute = StudentSubRoute.PdfViewer(it, returnToDownloads = true) },
         onRemoveDownload = { viewModel.removeDownloadedNote(it) },
       )
     }
@@ -692,6 +713,17 @@ private fun StudentPanelHost(
       StudentQuestionsScreen(
         uiState = uiState,
         onBack = { subRoute = StudentSubRoute.None },
+        onOpenQuestionPdf = { q ->
+          subRoute =
+            StudentSubRoute.PdfViewer(
+              note = q.toViewerNote(),
+              returnToQuestions = true,
+              showBookmark = false,
+            )
+        },
+        onDownloadQuestionPdf = { q, subName, clsName ->
+          viewModel.downloadNote(q.toViewerNote(), subName, clsName)
+        },
       )
     }
     is StudentSubRoute.Search -> {
@@ -765,6 +797,7 @@ private fun StudentPanelHost(
                     onOpenNote = { subRoute = StudentSubRoute.PdfViewer(it) },
                     onDownloadNote = { n, s, c -> viewModel.downloadNote(n, s, c) },
                     onOpenVideo = { subRoute = StudentSubRoute.VideoPlayer(it) },
+                    onMyDownloadsClick = { subRoute = StudentSubRoute.DownloadedNotes },
                   )
                 }
                 StudentNavTab.NOTES -> {
