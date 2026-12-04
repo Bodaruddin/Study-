@@ -113,13 +113,13 @@ create table if not exists public.videos (
   updated_at timestamptz not null default now()
 );
 
--- 6b. Practice, Previous & Important / PDF Questions
+-- 6b. Practice, Previous, Important, PDF & Custom Category Questions
 create table if not exists public.questions (
   id uuid primary key default gen_random_uuid(),
   class_id uuid not null references public.classes(id) on delete cascade,
   subject_id uuid not null references public.subjects(id) on delete cascade,
-  chapter_id uuid not null references public.chapters(id) on delete cascade,
-  category text not null check (category in ('important', 'previous', 'pdf')) default 'important',
+  chapter_id uuid null references public.chapters(id) on delete set null,
+  category text not null default 'important',
   question_text text not null,
   answer_text text not null default '',
   options jsonb not null default '[]'::jsonb,
@@ -132,6 +132,8 @@ create table if not exists public.questions (
   updated_at timestamptz not null default now()
 );
 
+alter table public.questions alter column chapter_id drop not null;
+alter table public.questions drop constraint if exists questions_category_check;
 alter table public.questions add column if not exists category text not null default 'important';
 alter table public.questions add column if not exists pdf_url text not null default '';
 alter table public.questions add column if not exists storage_path text not null default '';

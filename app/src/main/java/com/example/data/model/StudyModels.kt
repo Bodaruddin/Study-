@@ -79,14 +79,49 @@ data class StudyVideo(
   val updatedAtMillis: Long = System.currentTimeMillis(),
 )
 
-enum class QuestionCategory(val raw: String, val label: String, val shortLabel: String) {
-  IMPORTANT("important", "Important Questions", "Important"),
-  PREVIOUS("previous", "Previous Questions", "Previous"),
-  PDF("pdf", "PDF Questions", "PDF");
+data class QuestionCategory(
+  val raw: String,
+  val label: String,
+  val shortLabel: String = label,
+) {
+  val isBuiltIn: Boolean
+    get() =
+      raw.equals(IMPORTANT.raw, ignoreCase = true) ||
+        raw.equals(PREVIOUS.raw, ignoreCase = true) ||
+        raw.equals(PDF.raw, ignoreCase = true)
 
   companion object {
-    fun fromRaw(raw: String?): QuestionCategory =
-      entries.firstOrNull { it.raw.equals(raw, ignoreCase = true) } ?: IMPORTANT
+    val IMPORTANT = QuestionCategory("important", "Important Questions", "Important")
+    val PREVIOUS = QuestionCategory("previous", "Previous Questions", "Previous")
+    val PDF = QuestionCategory("pdf", "PDF Questions", "PDF")
+    val defaults: List<QuestionCategory> = listOf(IMPORTANT, PREVIOUS, PDF)
+
+    fun fromRaw(raw: String?): QuestionCategory {
+      val clean = raw?.trim().orEmpty()
+      if (clean.isBlank()) return IMPORTANT
+      defaults.firstOrNull {
+        it.raw.equals(clean, ignoreCase = true) ||
+          it.shortLabel.equals(clean, ignoreCase = true) ||
+          it.label.equals(clean, ignoreCase = true)
+      }?.let { return it }
+      return QuestionCategory(raw = clean, label = clean, shortLabel = clean)
+    }
+
+    fun custom(name: String): QuestionCategory = fromRaw(name)
+
+    fun allFromQuestions(
+      questions: List<StudyQuestion>,
+      extraCategories: List<QuestionCategory> = emptyList(),
+    ): List<QuestionCategory> {
+      val ordered = LinkedHashMap<String, QuestionCategory>()
+      (defaults + extraCategories + questions.map { it.category }).forEach { cat ->
+        val key = cat.raw.trim().lowercase()
+        if (key.isNotBlank() && !ordered.containsKey(key)) {
+          ordered[key] = cat
+        }
+      }
+      return ordered.values.toList()
+    }
   }
 }
 
@@ -94,7 +129,7 @@ data class StudyQuestion(
   val id: String,
   val classId: String,
   val subjectId: String,
-  val chapterId: String,
+  val chapterId: String = "",
   val category: QuestionCategory = QuestionCategory.IMPORTANT,
   val questionText: String,
   val answerText: String = "",

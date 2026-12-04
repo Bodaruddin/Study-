@@ -36,6 +36,7 @@ import com.example.data.remote.SupabaseQuestionDto
 import com.example.data.remote.SupabaseSubjectDto
 import com.example.data.remote.SupabaseVideoDto
 import org.json.JSONArray
+import org.json.JSONObject
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
@@ -106,24 +107,107 @@ internal fun parseOptionsJson(raw: String): List<String> =
 internal fun encodeOptionsJson(options: List<String>): String =
   JSONArray().apply { options.forEach { put(it) } }.toString()
 
-fun QuestionEntity.toDomain() =
-  StudyQuestion(
+private const val NGQ_META_PREFIX = "[NGQ_META]"
+private const val NGQ_META_SUFFIX = "[/NGQ_META]"
+
+internal data class UnpackedQuestionMeta(
+  val category: QuestionCategory,
+  val answerText: String,
+  val pdfUrl: String,
+  val storagePath: String,
+  val fileSizeBytes: Long,
+)
+
+internal fun encodeQuestionLegacyMetadata(
+  category: QuestionCategory,
+  pdfUrl: String,
+  storagePath: String,
+  fileSizeBytes: Long,
+  answerText: String,
+): String {
+  val json =
+    JSONObject()
+      .put("cat", category.raw)
+      .put("pdf", pdfUrl)
+      .put("path", storagePath)
+      .put("size", fileSizeBytes)
+      .toString()
+  val cleanAns = answerText.trim()
+  return if (cleanAns.isBlank()) {
+    "$NGQ_META_PREFIX$json$NGQ_META_SUFFIX"
+  } else {
+    "$NGQ_META_PREFIX$json$NGQ_META_SUFFIX\n$cleanAns"
+  }
+}
+
+internal fun unpackQuestionMetadata(
+  rawAnswer: String?,
+  rawCategory: String?,
+  rawPdfUrl: String?,
+  rawStoragePath: String?,
+  rawFileSize: Long?,
+): UnpackedQuestionMeta {
+  val rawAns = rawAnswer.orEmpty()
+  var packedCat: String? = null
+  var packedPdf: String? = null
+  var packedPath: String? = null
+  var packedSize: Long? = null
+  var cleanAnswer = rawAns
+
+  if (rawAns.startsWith(NGQ_META_PREFIX)) {
+    val endIdx = rawAns.indexOf(NGQ_META_SUFFIX)
+    if (endIdx > NGQ_META_PREFIX.length) {
+      val jsonStr = rawAns.substring(NGQ_META_PREFIX.length, endIdx)
+      runCatching {
+        val obj = JSONObject(jsonStr)
+        packedCat = obj.optString("cat").takeIf { it.isNotBlank() }
+        packedPdf = obj.optString("pdf").takeIf { it.isNotBlank() }
+        packedPath = obj.optString("path").takeIf { it.isNotBlank() }
+        packedSize = obj.optLong("size", 0L)
+      }
+      cleanAnswer = rawAns.substring(endIdx + NGQ_META_SUFFIX.length).trimStart('\n', '\r', ' ')
+    }
+  }
+
+  val resolvedCategory =
+    when {
+      !packedCat.isNullOrBlank() -> QuestionCategory.fromRaw(packedCat)
+      !rawCategory.isNullOrBlank() -> QuestionCategory.fromRaw(rawCategory)
+      else -> QuestionCategory.IMPORTANT
+    }
+  val resolvedPdfUrl = rawPdfUrl?.takeIf { it.isNotBlank() } ?: packedPdf.orEmpty()
+  val resolvedStoragePath = rawStoragePath?.takeIf { it.isNotBlank() } ?: packedPath.orEmpty()
+  val resolvedSize = (rawFileSize ?: 0L).takeIf { it > 0L } ?: (packedSize ?: 0L)
+
+  return UnpackedQuestionMeta(
+    category = resolvedCategory,
+    answerText = cleanAnswer,
+    pdfUrl = resolvedPdfUrl,
+    storagePath = resolvedStoragePath,
+    fileSizeBytes = resolvedSize,
+  )
+}
+
+fun QuestionEntity.toDomain(): StudyQuestion {
+  val meta = unpackQuestionMetadata(answerText, category, pdfUrl, storagePath, fileSizeBytes)
+  return StudyQuestion(
     id = id,
     classId = classId,
     subjectId = subjectId,
     chapterId = chapterId,
-    category = QuestionCategory.fromRaw(category),
+    category = meta.category,
     questionText = questionText,
-    answerText = answerText,
+    answerText = meta.answerText,
     options = parseOptionsJson(optionsJson),
     correctOptionIndex = correctOptionIndex,
-    pdfUrl = pdfUrl,
-    storagePath = storagePath,
-    fileSizeBytes = fileSizeBytes,
+    pdfUrl = meta.pdfUrl,
+    storagePath = meta.storagePath,
+    fileSizeBytes = meta.fileSizeBytes,
     isPublished = isPublished,
     createdAtMillis = createdAtMillis,
     updatedAtMillis = updatedAtMillis,
   )
+}
 
 fun BookmarkEntity.toDomain() =
   BookmarkItem(id, userId, BookmarkItemType.fromRaw(itemType), itemId, createdAtMillis)
@@ -164,24 +248,26 @@ fun SupabaseVideoDto.toDomain() =
     parseIsoTimestampMillis(createdAt), parseIsoTimestampMillis(updatedAt),
   )
 
-fun SupabaseQuestionDto.toDomain() =
-  StudyQuestion(
+fun SupabaseQuestionDto.toDomain(): StudyQuestion {
+  val meta = unpackQuestionMetadata(answerText, category, pdfUrl, storagePath, fileSizeBytes)
+  return StudyQuestion(
     id = id,
     classId = classId,
     subjectId = subjectId,
-    chapterId = chapterId,
-    category = QuestionCategory.fromRaw(category),
+    chapterId = chapterId.orEmpty(),
+    category = meta.category,
     questionText = questionText,
-    answerText = answerText,
-    options = options.filter { it.isNotBlank() },
+    answerText = meta.answerText,
+    options = options.orEmpty().filter { it.isNotBlank() },
     correctOptionIndex = correctOptionIndex,
-    pdfUrl = pdfUrl,
-    storagePath = storagePath,
-    fileSizeBytes = fileSizeBytes,
+    pdfUrl = meta.pdfUrl,
+    storagePath = meta.storagePath,
+    fileSizeBytes = meta.fileSizeBytes,
     isPublished = isPublished,
     createdAtMillis = parseIsoTimestampMillis(createdAt),
     updatedAtMillis = parseIsoTimestampMillis(updatedAt),
   )
+}
 
 fun SupabaseBookmarkDto.toDomain() =
   BookmarkItem(id, userId, BookmarkItemType.fromRaw(itemType), itemId, parseIsoTimestampMillis(createdAt))

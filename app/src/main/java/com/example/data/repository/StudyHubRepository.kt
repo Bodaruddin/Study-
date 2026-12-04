@@ -42,6 +42,7 @@ import com.example.data.remote.SupabaseAdminLogoutStudentRequest
 import com.example.data.remote.SupabaseApiService
 import com.example.data.remote.SupabaseConfig
 import com.example.data.remote.SupabasePasswordSignInRequest
+import com.example.data.remote.SupabaseQuestionDto
 import com.example.data.remote.SupabaseRefreshTokenRequest
 import com.example.data.remote.YouTubeHelper
 import java.io.File
@@ -206,6 +207,18 @@ class StudyHubRepository(
   fun hasInitialSnapshotLoaded(): Boolean = !_isRemoteMode.value || hasLoadedRemoteSnapshot
 
   private val _localReadNotificationIds = MutableStateFlow<Set<String>>(emptySet())
+
+  fun observeCustomQuestionCategories(): Flow<List<QuestionCategory>> =
+    sessionPrefs.observeCustomQuestionCategories().map { names ->
+      names.map { QuestionCategory.custom(it) }
+    }
+
+  suspend fun addCustomQuestionCategory(name: String): QuestionCategory? {
+    val clean = name.trim()
+    if (clean.isBlank()) return null
+    sessionPrefs.addCustomQuestionCategory(clean)
+    return QuestionCategory.custom(clean)
+  }
 
   suspend fun restoreSession(): AuthSession? {
     ensureDefaultAdminSeeded()
@@ -1684,8 +1697,8 @@ class StudyHubRepository(
     val cleanA = answerText.trim()
     val cleanOptions = options.map { it.trim() }.filter { it.isNotBlank() }
     val hasPdfAfterSave = pickedPdf != null || (existingQuestion?.hasPdf == true)
-    if (classId.isBlank() || subjectId.isBlank() || chapterId.isBlank() || cleanQ.isBlank()) {
-      return Result.failure(IllegalArgumentException("Select class, subject, chapter and enter a title or question."))
+    if (classId.isBlank() || subjectId.isBlank() || cleanQ.isBlank()) {
+      return Result.failure(IllegalArgumentException("Select class, subject, and enter a title or question."))
     }
     if (category == QuestionCategory.PDF && !hasPdfAfterSave) {
       return Result.failure(IllegalArgumentException("Please select a PDF file for PDF Questions."))
@@ -1696,6 +1709,7 @@ class StudyHubRepository(
     val validCorrectIdx =
       if (cleanOptions.isNotEmpty()) (correctOptionIndex ?: 0).coerceIn(0, cleanOptions.lastIndex)
       else null
+    val normalizedChapterId = chapterId.trim().ifBlank { null }
     val id = existingQuestion?.id ?: UUID.randomUUID().toString()
     val now = System.currentTimeMillis()
     val api = remoteApi
@@ -1719,16 +1733,19 @@ class StudyHubRepository(
                   fileBody = body,
                 )
               }
-            if (!uploadRes.isSuccessful) error("Question PDF upload failed (${uploadRes.code()})")
+            if (!uploadRes.isSuccessful) {
+              val uploadErr = uploadRes.errorBody()?.string().orEmpty()
+              error("Question PDF upload failed (${uploadRes.code()}): ${uploadErr.take(140)}")
+            }
             pdfUrl = "${SupabaseConfig.url}/storage/v1/object/authenticated/study-materials/$storagePath"
             fileSize = pickedPdf.fileSizeBytes
           }
 
           val payload =
-            mapOf(
+            mapOf<String, Any?>(
               "class_id" to classId,
               "subject_id" to subjectId,
-              "chapter_id" to chapterId,
+              "chapter_id" to normalizedChapterId,
               "category" to category.raw,
               "question_text" to cleanQ,
               "answer_text" to cleanA,
@@ -1739,67 +1756,137 @@ class StudyHubRepository(
               "file_size_bytes" to fileSize,
               "is_published" to isPublished,
             )
-          if (existingQuestion == null) {
-            var res = withValidBearer { bearer -> api.createQuestion(SupabaseConfig.anonKey, bearer, body = payload) }
+
+          suspend fun executeSaveWithFallback(
+            attempt: suspend (Map<String, Any?>) -> retrofit2.Response<*>,
+          ): retrofit2.Response<*> {
+            var res = attempt(payload)
             if (!res.isSuccessful) {
               val rawErr = res.errorBody()?.string().orEmpty()
-              val missingNewCols =
+              val needsSchemaFallback =
                 res.code() == 400 ||
                   rawErr.contains("PGRST204", ignoreCase = true) ||
-                  rawErr.contains("42703", ignoreCase = true)
-              if (missingNewCols && category == QuestionCategory.IMPORTANT && !hasPdfAfterSave) {
-                val legacyPayload =
-                  mapOf(
-                    "class_id" to classId,
-                    "subject_id" to subjectId,
-                    "chapter_id" to chapterId,
-                    "question_text" to cleanQ,
-                    "answer_text" to cleanA,
-                    "options" to cleanOptions,
-                    "correct_option_index" to validCorrectIdx,
-                    "is_published" to isPublished,
-                  )
-                res = withValidBearer { bearer -> api.createQuestion(SupabaseConfig.anonKey, bearer, body = legacyPayload) }
-              } else if (missingNewCols) {
-                error("Run the updated supabase/schema.sql in Supabase SQL Editor to enable PDF & categorized questions.")
+                  rawErr.contains("42703", ignoreCase = true) ||
+                  rawErr.contains("23502", ignoreCase = true) ||
+                  rawErr.contains("23514", ignoreCase = true) ||
+                  rawErr.contains("22P02", ignoreCase = true) ||
+                  rawErr.contains("chapter_id", ignoreCase = true) ||
+                  rawErr.contains("questions_category_check", ignoreCase = true)
+
+              if (needsSchemaFallback) {
+                val resolvedFallbackChapter =
+                  normalizedChapterId
+                    ?: _remoteSnapshot.value.chapters.firstOrNull { it.subjectId == subjectId }?.id
+                    ?: _remoteSnapshot.value.chapters.firstOrNull { it.classId == classId }?.id
+
+                if (rawErr.contains("23502") && resolvedFallbackChapter == null) {
+                  error("Your Supabase questions table still requires a chapter. Run the updated supabase/schema.sql or add 1 chapter under this subject.")
+                }
+
+                val requiresMetaPacking = hasPdfAfterSave || category != QuestionCategory.IMPORTANT
+                val packedAnswer =
+                  if (requiresMetaPacking) {
+                    encodeQuestionLegacyMetadata(
+                      category = category,
+                      pdfUrl = pdfUrl,
+                      storagePath = storagePath,
+                      fileSizeBytes = fileSize,
+                      answerText = cleanA,
+                    )
+                  } else {
+                    cleanA
+                  }
+
+                val isMissingColumn =
+                  rawErr.contains("PGRST204", ignoreCase = true) ||
+                    rawErr.contains("42703", ignoreCase = true) ||
+                    rawErr.contains("column", ignoreCase = true)
+
+                val fallbackPayload =
+                  if (isMissingColumn) {
+                    buildMap<String, Any?> {
+                      put("class_id", classId)
+                      put("subject_id", subjectId)
+                      if (resolvedFallbackChapter != null) put("chapter_id", resolvedFallbackChapter)
+                      put("question_text", cleanQ)
+                      put("answer_text", packedAnswer)
+                      put("options", cleanOptions)
+                      put("correct_option_index", validCorrectIdx)
+                      put("is_published", isPublished)
+                    }
+                  } else {
+                    buildMap<String, Any?> {
+                      put("class_id", classId)
+                      put("subject_id", subjectId)
+                      put("chapter_id", resolvedFallbackChapter)
+                      put(
+                        "category",
+                        if (rawErr.contains("23514") || rawErr.contains("questions_category_check", ignoreCase = true)) {
+                          "important"
+                        } else {
+                          category.raw
+                        },
+                      )
+                      put("question_text", cleanQ)
+                      put(
+                        "answer_text",
+                        if (rawErr.contains("23514") || rawErr.contains("questions_category_check", ignoreCase = true)) {
+                          packedAnswer
+                        } else {
+                          cleanA
+                        },
+                      )
+                      put("options", cleanOptions)
+                      put("correct_option_index", validCorrectIdx)
+                      put("pdf_url", pdfUrl)
+                      put("storage_path", storagePath)
+                      put("file_size_bytes", fileSize)
+                      put("is_published", isPublished)
+                    }
+                  }
+                res = attempt(fallbackPayload)
+                if (!res.isSuccessful && !isMissingColumn) {
+                  val secondErr = res.errorBody()?.string().orEmpty()
+                  val legacyOnlyPayload =
+                    buildMap<String, Any?> {
+                      put("class_id", classId)
+                      put("subject_id", subjectId)
+                      if (resolvedFallbackChapter != null) put("chapter_id", resolvedFallbackChapter)
+                      put("question_text", cleanQ)
+                      put("answer_text", packedAnswer)
+                      put("options", cleanOptions)
+                      put("correct_option_index", validCorrectIdx)
+                      put("is_published", isPublished)
+                    }
+                  res = attempt(legacyOnlyPayload)
+                  if (!res.isSuccessful) {
+                    error("Question save failed (${res.code()}): ${res.errorBody()?.string().orEmpty().ifBlank { secondErr }.take(160)}")
+                  }
+                }
               }
             }
             if (!res.isSuccessful) {
-              error("Question save failed (${res.code()}). Run updated supabase/schema.sql if questions table is outdated.")
+              val finalErr = res.errorBody()?.string().orEmpty()
+              error("Question save failed (${res.code()}): ${finalErr.take(160)}")
             }
-            val created = res.body()?.firstOrNull()?.toDomain()
+            return res
+          }
+
+          if (existingQuestion == null) {
+            val res =
+              executeSaveWithFallback { body ->
+                withValidBearer { bearer -> api.createQuestion(SupabaseConfig.anonKey, bearer, body = body) }
+              }
+            @Suppress("UNCHECKED_CAST")
+            val created = (res.body() as? List<SupabaseQuestionDto>)?.firstOrNull()?.toDomain()
             if (created != null) {
               _remoteSnapshot.update { snap -> snap.copy(questions = listOf(created) + snap.questions) }
             } else {
               refreshRemoteData()
             }
           } else {
-            var res = withValidBearer { bearer -> api.updateQuestion(SupabaseConfig.anonKey, bearer, "eq.$id", body = payload) }
-            if (!res.isSuccessful) {
-              val rawErr = res.errorBody()?.string().orEmpty()
-              val missingNewCols =
-                res.code() == 400 ||
-                  rawErr.contains("PGRST204", ignoreCase = true) ||
-                  rawErr.contains("42703", ignoreCase = true)
-              if (missingNewCols && category == QuestionCategory.IMPORTANT && !hasPdfAfterSave) {
-                val legacyPayload =
-                  mapOf(
-                    "class_id" to classId,
-                    "subject_id" to subjectId,
-                    "chapter_id" to chapterId,
-                    "question_text" to cleanQ,
-                    "answer_text" to cleanA,
-                    "options" to cleanOptions,
-                    "correct_option_index" to validCorrectIdx,
-                    "is_published" to isPublished,
-                  )
-                res = withValidBearer { bearer -> api.updateQuestion(SupabaseConfig.anonKey, bearer, "eq.$id", body = legacyPayload) }
-              } else if (missingNewCols) {
-                error("Run the updated supabase/schema.sql in Supabase SQL Editor to enable PDF & categorized questions.")
-              }
-            }
-            if (!res.isSuccessful) {
-              error("Question save failed (${res.code()}). Run updated supabase/schema.sql if questions table is outdated.")
+            executeSaveWithFallback { body ->
+              withValidBearer { bearer -> api.updateQuestion(SupabaseConfig.anonKey, bearer, "eq.$id", body = body) }
             }
             _remoteSnapshot.update { snap ->
               snap.copy(
@@ -1809,7 +1896,7 @@ class StudyHubRepository(
                       q.copy(
                         classId = classId,
                         subjectId = subjectId,
-                        chapterId = chapterId,
+                        chapterId = normalizedChapterId.orEmpty(),
                         category = category,
                         questionText = cleanQ,
                         answerText = cleanA,
@@ -1839,7 +1926,7 @@ class StudyHubRepository(
             id = id,
             classId = classId,
             subjectId = subjectId,
-            chapterId = chapterId,
+            chapterId = normalizedChapterId.orEmpty(),
             category = category.raw,
             questionText = cleanQ,
             answerText = cleanA,

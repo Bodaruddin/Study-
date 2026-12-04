@@ -96,6 +96,11 @@ fun StudentQuestionsScreen(
   val chapterMap = remember(snapshot.chapters) { snapshot.chapters.associateBy { it.id } }
   val downloadedIds = remember(snapshot.downloadedNotes) { snapshot.downloadedNotes.map { it.noteId }.toSet() }
 
+  val allCategories =
+    remember(snapshot.questions, uiState.customQuestionCategories) {
+      QuestionCategory.allFromQuestions(snapshot.questions, uiState.customQuestionCategories)
+    }
+
   var selectedCategory by remember { mutableStateOf<QuestionCategory?>(null) }
   var selectedSubjectId by remember { mutableStateOf<String?>(null) }
   val selectedOptionByQuestion = remember { mutableStateMapOf<String, Int>() }
@@ -104,11 +109,13 @@ fun StudentQuestionsScreen(
   val filteredQuestions =
     remember(snapshot.questions, selectedCategory, selectedSubjectId) {
       snapshot.questions.filter { q ->
+        val sel = selectedCategory
         val matchesCat =
-          when (selectedCategory) {
-            null -> true
-            QuestionCategory.PDF -> q.category == QuestionCategory.PDF || q.hasPdf
-            else -> q.category == selectedCategory
+          when {
+            sel == null -> true
+            sel.raw.equals(QuestionCategory.PDF.raw, ignoreCase = true) ->
+              q.category.raw.equals(QuestionCategory.PDF.raw, ignoreCase = true) || q.hasPdf
+            else -> q.category.raw.equals(sel.raw, ignoreCase = true)
           }
         val matchesSub = selectedSubjectId == null || q.subjectId == selectedSubjectId
         matchesCat && matchesSub
@@ -139,15 +146,17 @@ fun StudentQuestionsScreen(
               modifier = Modifier.testTag("student_questions_filter_all"),
             )
           }
-          items(QuestionCategory.entries) { cat ->
+          items(allCategories, key = { it.raw.lowercase() }) { cat ->
             val count =
-              if (cat == QuestionCategory.PDF) {
-                snapshot.questions.count { it.category == QuestionCategory.PDF || it.hasPdf }
+              if (cat.raw.equals(QuestionCategory.PDF.raw, ignoreCase = true)) {
+                snapshot.questions.count {
+                  it.category.raw.equals(QuestionCategory.PDF.raw, ignoreCase = true) || it.hasPdf
+                }
               } else {
-                snapshot.questions.count { it.category == cat }
+                snapshot.questions.count { it.category.raw.equals(cat.raw, ignoreCase = true) }
               }
             FilterChip(
-              selected = selectedCategory == cat,
+              selected = selectedCategory?.raw?.equals(cat.raw, ignoreCase = true) == true,
               onClick = { selectedCategory = cat },
               label = { Text("${cat.label} ($count)") },
               colors =
@@ -249,16 +258,18 @@ private fun StudentQuestionCard(
   onDownloadPdf: () -> Unit,
 ) {
   val catBg =
-    when (question.category) {
-      QuestionCategory.PDF -> Color(0xFFDBEAFE)
-      QuestionCategory.PREVIOUS -> Color(0xFFFEF3C7)
-      QuestionCategory.IMPORTANT -> SoftLavender
+    when {
+      question.category.raw.equals(QuestionCategory.PDF.raw, ignoreCase = true) -> Color(0xFFDBEAFE)
+      question.category.raw.equals(QuestionCategory.PREVIOUS.raw, ignoreCase = true) -> Color(0xFFFEF3C7)
+      question.category.raw.equals(QuestionCategory.IMPORTANT.raw, ignoreCase = true) -> SoftLavender
+      else -> Color(0xFFE0E7FF)
     }
   val catFg =
-    when (question.category) {
-      QuestionCategory.PDF -> ElectricBlue
-      QuestionCategory.PREVIOUS -> WarmOrange
-      QuestionCategory.IMPORTANT -> RoyalPurple
+    when {
+      question.category.raw.equals(QuestionCategory.PDF.raw, ignoreCase = true) -> ElectricBlue
+      question.category.raw.equals(QuestionCategory.PREVIOUS.raw, ignoreCase = true) -> WarmOrange
+      question.category.raw.equals(QuestionCategory.IMPORTANT.raw, ignoreCase = true) -> RoyalPurple
+      else -> Color(0xFF4338CA)
     }
 
   Surface(

@@ -52,6 +52,7 @@ data class StudyHubUiState(
   val errorMessage: String? = null,
   val toastMessage: String? = null,
   val downloadingNoteIds: Set<String> = emptySet(),
+  val customQuestionCategories: List<QuestionCategory> = emptyList(),
 )
 
 class StudyHubViewModel(private val repository: StudyHubRepository) : ViewModel() {
@@ -73,6 +74,14 @@ class StudyHubViewModel(private val repository: StudyHubRepository) : ViewModel(
     get() = repository.currentEndpointLabel
 
   init {
+    viewModelScope.launch {
+      repository
+        .observeCustomQuestionCategories()
+        .catch { }
+        .collect { cats ->
+          _uiState.update { it.copy(customQuestionCategories = cats) }
+        }
+    }
     viewModelScope.launch {
       val existing = repository.restoreSession()
       if (existing != null) {
@@ -368,6 +377,17 @@ class StudyHubViewModel(private val repository: StudyHubRepository) : ViewModel(
     runMutation("Video deleted") { repository.deleteVideo(videoId) }
   }
 
+  fun addCustomQuestionCategory(name: String, onAdded: (QuestionCategory) -> Unit = {}) {
+    val clean = name.trim()
+    if (clean.isBlank()) return
+    viewModelScope.launch {
+      val cat = repository.addCustomQuestionCategory(clean)
+      if (cat != null) {
+        onAdded(cat)
+      }
+    }
+  }
+
   fun saveQuestion(
     existingQuestion: StudyQuestion?,
     classId: String,
@@ -381,6 +401,7 @@ class StudyHubViewModel(private val repository: StudyHubRepository) : ViewModel(
     pickedPdf: PickedPdfFile?,
     isPublished: Boolean,
     onDone: () -> Unit = {},
+    onError: (String) -> Unit = {},
   ) {
     val label =
       when {
@@ -388,7 +409,7 @@ class StudyHubViewModel(private val repository: StudyHubRepository) : ViewModel(
         pickedPdf != null || category == QuestionCategory.PDF -> "PDF Question uploaded"
         else -> "Question added"
       }
-    runMutation(label, onDone) {
+    runMutation(label, onDone, onError) {
       repository.saveQuestion(
         existingQuestion,
         classId,
@@ -588,6 +609,7 @@ class StudyHubViewModel(private val repository: StudyHubRepository) : ViewModel(
   private fun runMutation(
     successMessage: String,
     onDone: () -> Unit = {},
+    onError: (String) -> Unit = {},
     block: suspend () -> Result<Unit>,
   ) {
     if (_uiState.value.isBusy) return
@@ -601,12 +623,14 @@ class StudyHubViewModel(private val repository: StudyHubRepository) : ViewModel(
             onDone()
           },
           onFailure = { err ->
+            val msg = err.localizedMessage ?: "Operation failed."
             _uiState.update {
               it.copy(
                 isBusy = false,
-                toastMessage = err.localizedMessage ?: "Operation failed.",
+                toastMessage = msg,
               )
             }
+            onError(msg)
           },
         )
       } finally {

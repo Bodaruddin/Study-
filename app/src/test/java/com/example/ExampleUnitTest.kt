@@ -215,4 +215,34 @@ class ExampleUnitTest {
     val filtered = StudySnapshotFilter.filterForRole(offlineSnapshot, UserRole.STUDENT, "cls-10")
     assertEquals(listOf("note-10-offline"), filtered.downloadedNotes.map { it.noteId })
   }
+
+  @Test
+  fun questionCategory_supportsCustomCategoriesAndOptionalChapter() {
+    val custom = QuestionCategory.custom("  Model Paper  ")
+    assertEquals("Model Paper", custom.raw)
+    assertEquals("Model Paper", custom.label)
+    assertFalse(custom.isBuiltIn)
+
+    val q =
+      StudyQuestion(
+        id = "q-custom-1",
+        classId = "cls-10",
+        subjectId = "sub-10",
+        category = QuestionCategory.fromRaw("Model Paper"),
+        questionText = "2026 Model Paper Set 1",
+        pdfUrl = "https://example.com/model.pdf",
+      )
+    assertEquals("", q.chapterId)
+    assertTrue(q.hasPdf)
+
+    val all =
+      QuestionCategory.allFromQuestions(
+        questions = listOf(q),
+        extraCategories = listOf(QuestionCategory.custom("model paper"), QuestionCategory.custom("Guess Paper")),
+      )
+    assertEquals(
+      listOf("important", "previous", "pdf", "model paper", "guess paper"),
+      all.map { it.raw.lowercase() },
+    )
+  }
 }

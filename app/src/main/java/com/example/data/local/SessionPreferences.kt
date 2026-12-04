@@ -6,6 +6,7 @@ import android.provider.OpenableColumns
 import androidx.datastore.preferences.core.booleanPreferencesKey
 import androidx.datastore.preferences.core.edit
 import androidx.datastore.preferences.core.stringPreferencesKey
+import androidx.datastore.preferences.core.stringSetPreferencesKey
 import androidx.datastore.preferences.preferencesDataStore
 import com.example.data.model.AuthSession
 import com.example.data.model.UserProfile
@@ -16,7 +17,9 @@ import java.security.SecureRandom
 import javax.crypto.SecretKeyFactory
 import javax.crypto.spec.PBEKeySpec
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.withContext
 
 private val Context.sessionDataStore by preferencesDataStore(name = "studyhub_session")
@@ -42,6 +45,7 @@ class SessionPreferences(private val context: Context) {
     val SUPABASE_URL = stringPreferencesKey("supabase_url")
     val SUPABASE_ANON_KEY = stringPreferencesKey("supabase_anon_key")
     val DEFAULT_ADMIN_SEEDED = booleanPreferencesKey("default_admin_seeded")
+    val CUSTOM_QUESTION_CATEGORIES = stringSetPreferencesKey("custom_question_categories")
   }
 
   suspend fun saveSession(session: AuthSession) {
@@ -113,6 +117,22 @@ class SessionPreferences(private val context: Context) {
   suspend fun markDefaultAdminSeeded() {
     context.backendConfigDataStore.edit { prefs ->
       prefs[BackendKeys.DEFAULT_ADMIN_SEEDED] = true
+    }
+  }
+
+  fun observeCustomQuestionCategories(): Flow<List<String>> =
+    context.backendConfigDataStore.data.map { prefs ->
+      prefs[BackendKeys.CUSTOM_QUESTION_CATEGORIES].orEmpty().sortedBy { it.lowercase() }
+    }
+
+  suspend fun addCustomQuestionCategory(name: String) {
+    val clean = name.trim()
+    if (clean.isBlank()) return
+    context.backendConfigDataStore.edit { prefs ->
+      val current = prefs[BackendKeys.CUSTOM_QUESTION_CATEGORIES].orEmpty()
+      if (current.none { it.equals(clean, ignoreCase = true) }) {
+        prefs[BackendKeys.CUSTOM_QUESTION_CATEGORIES] = current + clean
+      }
     }
   }
 }

@@ -327,8 +327,23 @@ private fun AdminPanelHost(
         initialEditQuestion = route.initialEditQuestion,
         onBack = { subRoute = AdminSubRoute.None },
         onReadPickedPdf = { uri -> viewModel.readPickedPdf(uri) },
-        onSaveQuestion = { existing, clsId, subId, chId, cat, qText, aText, opts, correctIdx, pickedPdf, pub, done ->
-          viewModel.saveQuestion(existing, clsId, subId, chId, cat, qText, aText, opts, correctIdx, pickedPdf, pub, done)
+        onAddCategory = { name, onAdded -> viewModel.addCustomQuestionCategory(name, onAdded) },
+        onSaveQuestion = { existing, clsId, subId, chId, cat, qText, aText, opts, correctIdx, pickedPdf, pub, done, onErr ->
+          viewModel.saveQuestion(
+            existingQuestion = existing,
+            classId = clsId,
+            subjectId = subId,
+            chapterId = chId,
+            category = cat,
+            questionText = qText,
+            answerText = aText,
+            options = opts,
+            correctOptionIndex = correctIdx,
+            pickedPdf = pickedPdf,
+            isPublished = pub,
+            onDone = done,
+            onError = onErr,
+          )
         },
         onDeleteQuestion = { viewModel.deleteQuestion(it) },
       )

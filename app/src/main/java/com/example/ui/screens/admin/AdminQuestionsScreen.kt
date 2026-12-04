@@ -101,6 +101,9 @@ fun AdminQuestionsScreen(
   initialEditQuestion: StudyQuestion? = null,
   onBack: () -> Unit,
   onReadPickedPdf: suspend (Uri) -> Result<PickedPdfFile>,
+  onAddCategory: (String, (QuestionCategory) -> Unit) -> Unit = { name, cb ->
+    cb(QuestionCategory.custom(name))
+  },
   onSaveQuestion: (
     existingQuestion: StudyQuestion?,
     classId: String,
@@ -114,6 +117,7 @@ fun AdminQuestionsScreen(
     pickedPdf: PickedPdfFile?,
     isPublished: Boolean,
     onDone: () -> Unit,
+    onError: (String) -> Unit,
   ) -> Unit,
   onDeleteQuestion: (String) -> Unit,
 ) {
@@ -122,20 +126,28 @@ fun AdminQuestionsScreen(
   val subjectMap = remember(snapshot.subjects) { snapshot.subjects.associateBy { it.id } }
   val chapterMap = remember(snapshot.chapters) { snapshot.chapters.associateBy { it.id } }
 
+  val allCategories =
+    remember(snapshot.questions, uiState.customQuestionCategories) {
+      QuestionCategory.allFromQuestions(snapshot.questions, uiState.customQuestionCategories)
+    }
+
   var selectedFilter by remember { mutableStateOf<QuestionCategory?>(null) }
   var showEditor by remember(openAddInitially, initialEditQuestion) {
     mutableStateOf(openAddInitially || initialEditQuestion != null)
   }
   var editingQuestion by remember(initialEditQuestion) { mutableStateOf(initialEditQuestion) }
   var deletingQuestion by remember { mutableStateOf<StudyQuestion?>(null) }
+  var showTopAddCategoryDialog by remember { mutableStateOf(false) }
 
   val filteredQuestions =
     remember(snapshot.questions, selectedFilter) {
       snapshot.questions.filter { q ->
-        when (selectedFilter) {
-          null -> true
-          QuestionCategory.PDF -> q.category == QuestionCategory.PDF || q.hasPdf
-          else -> q.category == selectedFilter
+        val filter = selectedFilter
+        when {
+          filter == null -> true
+          filter.raw.equals(QuestionCategory.PDF.raw, ignoreCase = true) ->
+            q.category.raw.equals(QuestionCategory.PDF.raw, ignoreCase = true) || q.hasPdf
+          else -> q.category.raw.equals(filter.raw, ignoreCase = true)
         }
       }
     }
@@ -181,15 +193,17 @@ fun AdminQuestionsScreen(
                 ),
             )
           }
-          items(QuestionCategory.entries) { cat ->
+          items(allCategories, key = { it.raw.lowercase() }) { cat ->
             val count =
-              if (cat == QuestionCategory.PDF) {
-                snapshot.questions.count { it.category == QuestionCategory.PDF || it.hasPdf }
+              if (cat.raw.equals(QuestionCategory.PDF.raw, ignoreCase = true)) {
+                snapshot.questions.count {
+                  it.category.raw.equals(QuestionCategory.PDF.raw, ignoreCase = true) || it.hasPdf
+                }
               } else {
-                snapshot.questions.count { it.category == cat }
+                snapshot.questions.count { it.category.raw.equals(cat.raw, ignoreCase = true) }
               }
             FilterChip(
-              selected = selectedFilter == cat,
+              selected = selectedFilter?.raw?.equals(cat.raw, ignoreCase = true) == true,
               onClick = { selectedFilter = cat },
               label = { Text("${cat.shortLabel} ($count)") },
               colors =
@@ -197,6 +211,15 @@ fun AdminQuestionsScreen(
                   selectedContainerColor = RoyalPurple,
                   selectedLabelColor = PureWhite,
                 ),
+            )
+          }
+          item {
+            FilterChip(
+              selected = false,
+              onClick = { showTopAddCategoryDialog = true },
+              leadingIcon = { Icon(Icons.Rounded.Add, contentDescription = null, modifier = Modifier.size(16.dp)) },
+              label = { Text("Add Category") },
+              modifier = Modifier.testTag("top_add_question_category_button"),
             )
           }
         }
@@ -211,7 +234,7 @@ fun AdminQuestionsScreen(
               EmptyStateCard(
                 icon = Icons.AutoMirrored.Rounded.Help,
                 title = "No questions yet",
-                message = "Upload PDF question papers, previous year questions, or important chapter Q&A for students.",
+                message = "Upload PDF question papers, previous year questions, or custom categories for students.",
                 actionLabel = "Add Question",
                 onAction = {
                   if (!uiState.isBusy) {
@@ -223,23 +246,25 @@ fun AdminQuestionsScreen(
             }
           } else {
             items(filteredQuestions, key = { it.id }) { q ->
-              val isPdf = q.hasPdf || q.category == QuestionCategory.PDF
+              val isPdf = q.hasPdf || q.category.raw.equals(QuestionCategory.PDF.raw, ignoreCase = true)
               val catBg =
-                when (q.category) {
-                  QuestionCategory.PDF -> Color(0xFFDBEAFE)
-                  QuestionCategory.PREVIOUS -> Color(0xFFFEF3C7)
-                  QuestionCategory.IMPORTANT -> SoftLavender
+                when {
+                  q.category.raw.equals(QuestionCategory.PDF.raw, ignoreCase = true) -> Color(0xFFDBEAFE)
+                  q.category.raw.equals(QuestionCategory.PREVIOUS.raw, ignoreCase = true) -> Color(0xFFFEF3C7)
+                  q.category.raw.equals(QuestionCategory.IMPORTANT.raw, ignoreCase = true) -> SoftLavender
+                  else -> Color(0xFFE0E7FF)
                 }
               val catFg =
-                when (q.category) {
-                  QuestionCategory.PDF -> ElectricBlue
-                  QuestionCategory.PREVIOUS -> WarmOrange
-                  QuestionCategory.IMPORTANT -> RoyalPurple
+                when {
+                  q.category.raw.equals(QuestionCategory.PDF.raw, ignoreCase = true) -> ElectricBlue
+                  q.category.raw.equals(QuestionCategory.PREVIOUS.raw, ignoreCase = true) -> WarmOrange
+                  q.category.raw.equals(QuestionCategory.IMPORTANT.raw, ignoreCase = true) -> RoyalPurple
+                  else -> Color(0xFF4338CA)
                 }
               val catIcon =
                 when {
                   isPdf -> Icons.Rounded.Description
-                  q.category == QuestionCategory.PREVIOUS -> Icons.Rounded.History
+                  q.category.raw.equals(QuestionCategory.PREVIOUS.raw, ignoreCase = true) -> Icons.Rounded.History
                   else -> Icons.AutoMirrored.Rounded.Help
                 }
 
@@ -317,13 +342,27 @@ fun AdminQuestionsScreen(
     }
   }
 
+  if (showTopAddCategoryDialog) {
+    AddQuestionCategoryDialog(
+      onDismiss = { showTopAddCategoryDialog = false },
+      onConfirm = { name ->
+        onAddCategory(name) { created ->
+          selectedFilter = created
+          showTopAddCategoryDialog = false
+        }
+      },
+    )
+  }
+
   if (showEditor) {
     QuestionEditorDialog(
       uiState = uiState,
+      availableCategories = allCategories,
       existingQuestion = editingQuestion,
       onReadPickedPdf = onReadPickedPdf,
+      onAddCategory = onAddCategory,
       onDismiss = { showEditor = false },
-      onSave = { classId, subjectId, chapterId, category, qText, aText, opts, correctIdx, pickedPdf, published ->
+      onSave = { classId, subjectId, chapterId, category, qText, aText, opts, correctIdx, pickedPdf, published, onSaveError ->
         onSaveQuestion(
           editingQuestion,
           classId,
@@ -336,9 +375,9 @@ fun AdminQuestionsScreen(
           correctIdx,
           pickedPdf,
           published,
-        ) {
-          showEditor = false
-        }
+          { showEditor = false },
+          onSaveError,
+        )
       },
     )
   }
@@ -357,12 +396,69 @@ fun AdminQuestionsScreen(
   }
 }
 
+@Composable
+private fun AddQuestionCategoryDialog(
+  onDismiss: () -> Unit,
+  onConfirm: (String) -> Unit,
+) {
+  var categoryName by remember { mutableStateOf("") }
+  var errorText by remember { mutableStateOf<String?>(null) }
+
+  AlertDialog(
+    onDismissRequest = onDismiss,
+    title = { Text("Add Question Category", fontWeight = FontWeight.Bold, color = DarkNavy) },
+    text = {
+      Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        Text(
+          "Create a custom category such as Model Paper, Guess Paper, or Chapter Test.",
+          style = MaterialTheme.typography.bodySmall,
+          color = MutedSlate,
+        )
+        OutlinedTextField(
+          value = categoryName,
+          onValueChange = {
+            categoryName = it
+            errorText = null
+          },
+          label = { Text("Category Name") },
+          singleLine = true,
+          shape = RoundedCornerShape(14.dp),
+          modifier = Modifier.fillMaxWidth().testTag("new_category_dialog_input"),
+          colors = studyFieldColors(),
+        )
+        if (!errorText.isNullOrBlank()) {
+          Text(errorText!!, style = MaterialTheme.typography.bodySmall, color = DangerRed)
+        }
+      }
+    },
+    confirmButton = {
+      GradientButton(
+        text = "Add Category",
+        onClick = {
+          val clean = categoryName.trim()
+          if (clean.isBlank()) {
+            errorText = "Enter a category name."
+          } else {
+            onConfirm(clean)
+          }
+        },
+        modifier = Modifier.testTag("confirm_new_category_dialog_button"),
+      )
+    },
+    dismissButton = {
+      TextButton(onClick = onDismiss) { Text("Cancel") }
+    },
+  )
+}
+
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 private fun QuestionEditorDialog(
   uiState: StudyHubUiState,
+  availableCategories: List<QuestionCategory>,
   existingQuestion: StudyQuestion?,
   onReadPickedPdf: suspend (Uri) -> Result<PickedPdfFile>,
+  onAddCategory: (String, (QuestionCategory) -> Unit) -> Unit,
   onDismiss: () -> Unit,
   onSave: (
     classId: String,
@@ -375,12 +471,16 @@ private fun QuestionEditorDialog(
     correctOptionIndex: Int?,
     pickedPdf: PickedPdfFile?,
     isPublished: Boolean,
+    onError: (String) -> Unit,
   ) -> Unit,
 ) {
   val snapshot = uiState.snapshot
   val scope = rememberCoroutineScope()
 
   var selectedCategory by remember { mutableStateOf(existingQuestion?.category ?: QuestionCategory.IMPORTANT) }
+  var showInlineAddCategory by remember { mutableStateOf(false) }
+  var newCategoryInput by remember { mutableStateOf("") }
+
   var selectedClassId by remember { mutableStateOf(existingQuestion?.classId ?: snapshot.classes.firstOrNull()?.id.orEmpty()) }
   val classSubjects = remember(selectedClassId, snapshot.subjects) {
     snapshot.subjects.filter { it.classId == selectedClassId }
@@ -391,17 +491,6 @@ private fun QuestionEditorDialog(
   LaunchedEffect(selectedClassId, classSubjects) {
     if (classSubjects.none { it.id == selectedSubjectId }) {
       selectedSubjectId = classSubjects.firstOrNull()?.id.orEmpty()
-    }
-  }
-  val subjectChapters = remember(selectedSubjectId, snapshot.chapters) {
-    snapshot.chapters.filter { it.subjectId == selectedSubjectId }
-  }
-  var selectedChapterId by remember {
-    mutableStateOf(existingQuestion?.chapterId ?: subjectChapters.firstOrNull()?.id.orEmpty())
-  }
-  LaunchedEffect(selectedSubjectId, subjectChapters) {
-    if (subjectChapters.none { it.id == selectedChapterId }) {
-      selectedChapterId = subjectChapters.firstOrNull()?.id.orEmpty()
     }
   }
 
@@ -416,7 +505,19 @@ private fun QuestionEditorDialog(
   var isPublished by remember { mutableStateOf(existingQuestion?.isPublished ?: true) }
   var pickedPdf by remember { mutableStateOf<PickedPdfFile?>(null) }
   var pickError by remember { mutableStateOf<String?>(null) }
+  var saveError by remember { mutableStateOf<String?>(null) }
 
+  val categoriesInDialog =
+    remember(availableCategories, selectedCategory) {
+      if (availableCategories.any { it.raw.equals(selectedCategory.raw, ignoreCase = true) }) {
+        availableCategories
+      } else {
+        availableCategories + selectedCategory
+      }
+    }
+
+  val isPdfCategory = selectedCategory.raw.equals(QuestionCategory.PDF.raw, ignoreCase = true)
+  val isPreviousCategory = selectedCategory.raw.equals(QuestionCategory.PREVIOUS.raw, ignoreCase = true)
   val hasPdf = pickedPdf != null || (existingQuestion?.hasPdf == true)
 
   val pdfPickerLauncher =
@@ -428,6 +529,7 @@ private fun QuestionEditorDialog(
             onSuccess = { file ->
               pickedPdf = file
               pickError = null
+              saveError = null
               if (questionText.isBlank()) {
                 questionText = file.fileName.removeSuffix(".pdf")
               }
@@ -450,15 +552,79 @@ private fun QuestionEditorDialog(
         modifier = Modifier.fillMaxWidth().verticalScroll(rememberScrollState()),
         verticalArrangement = Arrangement.spacedBy(10.dp),
       ) {
-        Text("Question Category", style = MaterialTheme.typography.labelLarge, color = DarkNavy)
+        Row(
+          modifier = Modifier.fillMaxWidth(),
+          horizontalArrangement = Arrangement.SpaceBetween,
+          verticalAlignment = Alignment.CenterVertically,
+        ) {
+          Text("Question Category", style = MaterialTheme.typography.labelLarge, color = DarkNavy)
+          TextButton(
+            onClick = { showInlineAddCategory = !showInlineAddCategory },
+            enabled = !uiState.isBusy,
+            modifier = Modifier.testTag("add_question_category_button"),
+          ) {
+            Icon(Icons.Rounded.Add, contentDescription = null, modifier = Modifier.size(16.dp), tint = RoyalPurple)
+            Spacer(Modifier.width(4.dp))
+            Text(
+              text = if (showInlineAddCategory) "Close" else "Add Category",
+              color = RoyalPurple,
+              fontWeight = FontWeight.SemiBold,
+            )
+          }
+        }
+
+        if (showInlineAddCategory) {
+          Row(
+            modifier = Modifier.fillMaxWidth(),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+          ) {
+            OutlinedTextField(
+              value = newCategoryInput,
+              onValueChange = {
+                newCategoryInput = it
+                saveError = null
+              },
+              placeholder = { Text("e.g. Model Paper") },
+              singleLine = true,
+              shape = RoundedCornerShape(12.dp),
+              modifier = Modifier.weight(1f).testTag("new_category_input"),
+              colors = studyFieldColors(),
+            )
+            TextButton(
+              onClick = {
+                val clean = newCategoryInput.trim()
+                if (clean.isBlank()) {
+                  saveError = "Enter a category name."
+                } else {
+                  onAddCategory(clean) { created ->
+                    selectedCategory = created
+                    newCategoryInput = ""
+                    showInlineAddCategory = false
+                    saveError = null
+                  }
+                }
+              },
+              modifier = Modifier.testTag("confirm_add_category_button"),
+            ) {
+              Text("Add", fontWeight = FontWeight.Bold, color = RoyalPurple)
+            }
+          }
+        }
+
         Row(
           modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
           horizontalArrangement = Arrangement.spacedBy(6.dp),
         ) {
-          QuestionCategory.entries.forEach { cat ->
+          categoriesInDialog.forEach { cat ->
             FilterChip(
-              selected = selectedCategory == cat,
-              onClick = { if (!uiState.isBusy) selectedCategory = cat },
+              selected = selectedCategory.raw.equals(cat.raw, ignoreCase = true),
+              onClick = {
+                if (!uiState.isBusy) {
+                  selectedCategory = cat
+                  saveError = null
+                }
+              },
               label = { Text(cat.shortLabel) },
               colors =
                 FilterChipDefaults.filterChipColors(
@@ -474,22 +640,22 @@ private fun QuestionEditorDialog(
           label = "Class",
           selectedText = snapshot.classes.firstOrNull { it.id == selectedClassId }?.name ?: "Select Class",
           options = snapshot.classes.map { it.id to it.name },
-          onSelect = { selectedClassId = it },
+          onSelect = {
+            selectedClassId = it
+            saveError = null
+          },
         )
         QuestionPickerField(
           label = "Subject",
           selectedText = classSubjects.firstOrNull { it.id == selectedSubjectId }?.name ?: "Select Subject",
           options = classSubjects.map { it.id to it.name },
-          onSelect = { selectedSubjectId = it },
-        )
-        QuestionPickerField(
-          label = "Chapter",
-          selectedText = subjectChapters.firstOrNull { it.id == selectedChapterId }?.title ?: "Select Chapter",
-          options = subjectChapters.map { it.id to it.title },
-          onSelect = { selectedChapterId = it },
+          onSelect = {
+            selectedSubjectId = it
+            saveError = null
+          },
         )
 
-        // PDF File Picker Card (supports PDF Questions as well as PDFs for Previous/Important papers)
+        // PDF File Picker Card (supports PDF Questions as well as PDFs for Previous/Important/Custom papers)
         Box(
           modifier =
             Modifier.fillMaxWidth()
@@ -514,7 +680,7 @@ private fun QuestionEditorDialog(
                   pickedPdf?.fileName
                     ?: if (existingQuestion?.hasPdf == true) {
                       "Current PDF (${formatFileSize(existingQuestion.fileSizeBytes)})"
-                    } else if (selectedCategory == QuestionCategory.PDF) {
+                    } else if (isPdfCategory) {
                       "Tap to Select Question PDF"
                     } else {
                       "Attach Question PDF (optional)"
@@ -541,12 +707,15 @@ private fun QuestionEditorDialog(
 
         OutlinedTextField(
           value = questionText,
-          onValueChange = { questionText = it },
+          onValueChange = {
+            questionText = it
+            saveError = null
+          },
           label = {
             Text(
               when {
-                selectedCategory == QuestionCategory.PDF || hasPdf -> "Question Paper / PDF Title"
-                selectedCategory == QuestionCategory.PREVIOUS -> "Previous Question / Exam Title"
+                isPdfCategory || hasPdf -> "Question Paper / PDF Title"
+                isPreviousCategory -> "Previous Question / Exam Title"
                 else -> "Question"
               }
             )
@@ -557,7 +726,7 @@ private fun QuestionEditorDialog(
           colors = studyFieldColors(),
         )
 
-        if (selectedCategory != QuestionCategory.PDF) {
+        if (!isPdfCategory) {
           Row(
             modifier = Modifier.fillMaxWidth(),
             horizontalArrangement = Arrangement.SpaceBetween,
@@ -585,6 +754,7 @@ private fun QuestionEditorDialog(
                       2 -> optC = v
                       else -> optD = v
                     }
+                    saveError = null
                   },
                   label = { Text(pair.first) },
                   singleLine = true,
@@ -599,12 +769,15 @@ private fun QuestionEditorDialog(
 
         OutlinedTextField(
           value = answerText,
-          onValueChange = { answerText = it },
+          onValueChange = {
+            answerText = it
+            saveError = null
+          },
           label = {
             Text(
               when {
-                isMcq && selectedCategory != QuestionCategory.PDF -> "Explanation (optional)"
-                selectedCategory == QuestionCategory.PDF || hasPdf -> "Year / Notes / Summary (optional)"
+                isMcq && !isPdfCategory -> "Explanation (optional)"
+                isPdfCategory || hasPdf -> "Year / Notes / Summary (optional)"
                 else -> "Answer"
               }
             )
@@ -623,6 +796,21 @@ private fun QuestionEditorDialog(
           Text("Publish to Students", style = MaterialTheme.typography.bodyMedium, color = DarkNavy)
           Switch(checked = isPublished, onCheckedChange = { isPublished = it }, enabled = !uiState.isBusy)
         }
+
+        if (!saveError.isNullOrBlank()) {
+          Surface(
+            modifier = Modifier.fillMaxWidth(),
+            shape = RoundedCornerShape(12.dp),
+            color = Color(0xFFFEF2F2),
+          ) {
+            Text(
+              text = saveError!!,
+              style = MaterialTheme.typography.bodySmall,
+              color = DangerRed,
+              modifier = Modifier.padding(10.dp),
+            )
+          }
+        }
       }
     },
     confirmButton = {
@@ -630,14 +818,15 @@ private fun QuestionEditorDialog(
         text = if (existingQuestion == null) "Save Question" else "Update",
         isLoading = uiState.isBusy,
         onClick = {
+          saveError = null
           val opts =
-            if (isMcq && selectedCategory != QuestionCategory.PDF) {
+            if (isMcq && !isPdfCategory) {
               listOf(optA, optB, optC, optD).map { it.trim() }.filter { it.isNotBlank() }
             } else emptyList()
           onSave(
             selectedClassId,
             selectedSubjectId,
-            selectedChapterId,
+            existingQuestion?.chapterId.orEmpty(),
             selectedCategory,
             questionText,
             answerText,
@@ -645,7 +834,9 @@ private fun QuestionEditorDialog(
             if (opts.isNotEmpty()) correctIndex else null,
             pickedPdf,
             isPublished,
-          )
+          ) { err ->
+            saveError = err
+          }
         },
         modifier = Modifier.testTag("save_question_button"),
       )
