@@ -139,7 +139,7 @@ fun AdminQuestionsScreen(
 
   val allCategories =
     remember(snapshot.questions, uiState.customQuestionCategories) {
-      QuestionCategory.allFromQuestions(snapshot.questions, uiState.customQuestionCategories)
+      QuestionCategory.mergeConfigured(uiState.customQuestionCategories, snapshot.questions)
     }
 
   var selectedFilter by remember { mutableStateOf<QuestionCategory?>(null) }
@@ -653,26 +653,25 @@ private fun ManageQuestionCategoriesDialog(
               ) {
                 Column(modifier = Modifier.weight(1f)) {
                   Text(cat.label, style = MaterialTheme.typography.titleSmall, color = DarkNavy)
+                  val qLabel = if (count == 1) "1 question" else "$count questions"
                   Text(
-                    text = if (cat.isBuiltIn) "Default • $count questions" else "Custom • $count questions",
+                    text = if (cat.isBuiltIn) "Default • $qLabel" else "Custom • $qLabel",
                     style = MaterialTheme.typography.labelSmall,
                     color = MutedSlate,
                   )
                 }
-                if (cat.isBuiltIn) {
-                  BadgePill(text = "Default", bg = SoftLavender, fg = RoyalPurple)
-                } else {
-                  IconButton(
-                    onClick = {
-                      editingCategory = cat
-                      editCategoryInput = cat.label
-                      errorText = null
-                    },
-                    enabled = !isBusy,
-                    modifier = Modifier.testTag("edit_category_button_${cat.raw}"),
-                  ) {
-                    Icon(Icons.Rounded.Edit, contentDescription = "Edit category ${cat.label}", tint = ElectricBlue)
-                  }
+                IconButton(
+                  onClick = {
+                    editingCategory = cat
+                    editCategoryInput = cat.label
+                    errorText = null
+                  },
+                  enabled = !isBusy,
+                  modifier = Modifier.testTag("edit_category_button_${cat.raw}"),
+                ) {
+                  Icon(Icons.Rounded.Edit, contentDescription = "Edit category ${cat.label}", tint = ElectricBlue)
+                }
+                if (categories.size > 1) {
                   IconButton(
                     onClick = { deletingCategory = cat },
                     enabled = !isBusy,
@@ -696,9 +695,11 @@ private fun ManageQuestionCategoriesDialog(
 
   deletingCategory?.let { cat ->
     val affectedCount = questions.count { it.category.raw.equals(cat.raw, ignoreCase = true) }
+    val fallbackLabel =
+      categories.firstOrNull { !it.raw.equals(cat.raw, ignoreCase = true) }?.shortLabel ?: "another category"
     val msg =
       if (affectedCount > 0) {
-        "Delete \"${cat.label}\"? $affectedCount existing question(s) in this category will move to Important / PDF."
+        "Delete \"${cat.label}\"? $affectedCount existing question(s) in this category will move to $fallbackLabel."
       } else {
         "Delete category \"${cat.label}\"?"
       }
@@ -758,7 +759,11 @@ private fun QuestionEditorDialog(
   val snapshot = uiState.snapshot
   val scope = rememberCoroutineScope()
 
-  var selectedCategory by remember { mutableStateOf(existingQuestion?.category ?: QuestionCategory.IMPORTANT) }
+  var selectedCategory by remember {
+    mutableStateOf(
+      existingQuestion?.category ?: availableCategories.firstOrNull() ?: QuestionCategory.IMPORTANT
+    )
+  }
   var showInlineAddCategory by remember { mutableStateOf(false) }
   var newCategoryInput by remember { mutableStateOf("") }
   var showInlineRenameCategory by remember { mutableStateOf(false) }
@@ -792,14 +797,14 @@ private fun QuestionEditorDialog(
   var pickError by remember { mutableStateOf<String?>(null) }
   var saveError by remember { mutableStateOf<String?>(null) }
 
-  val categoriesInDialog =
-    remember(availableCategories, selectedCategory) {
-      if (availableCategories.any { it.raw.equals(selectedCategory.raw, ignoreCase = true) }) {
-        availableCategories
-      } else {
-        availableCategories + selectedCategory
-      }
+  val categoriesInDialog = availableCategories
+  LaunchedEffect(categoriesInDialog) {
+    if (categoriesInDialog.isNotEmpty() &&
+      categoriesInDialog.none { it.raw.equals(selectedCategory.raw, ignoreCase = true) }
+    ) {
+      selectedCategory = categoriesInDialog.first()
     }
+  }
 
   val isPdfCategory = selectedCategory.raw.equals(QuestionCategory.PDF.raw, ignoreCase = true)
   val isPreviousCategory = selectedCategory.raw.equals(QuestionCategory.PREVIOUS.raw, ignoreCase = true)
@@ -961,30 +966,42 @@ private fun QuestionEditorDialog(
           }
         }
 
-        if (!selectedCategory.isBuiltIn) {
-          Surface(
-            modifier = Modifier.fillMaxWidth(),
-            shape = RoundedCornerShape(12.dp),
-            color = SoftLavender.copy(alpha = 0.55f),
-          ) {
-            if (showInlineRenameCategory) {
+        Surface(
+          modifier = Modifier.fillMaxWidth(),
+          shape = RoundedCornerShape(12.dp),
+          color = SoftLavender.copy(alpha = 0.55f),
+        ) {
+          if (showInlineRenameCategory) {
+            Column(
+              modifier = Modifier.fillMaxWidth().padding(8.dp),
+              verticalArrangement = Arrangement.spacedBy(6.dp),
+            ) {
+              OutlinedTextField(
+                value = renameCategoryInput,
+                onValueChange = {
+                  renameCategoryInput = it
+                  saveError = null
+                },
+                label = { Text("Rename Category") },
+                singleLine = true,
+                shape = RoundedCornerShape(12.dp),
+                modifier = Modifier.fillMaxWidth().testTag("inline_rename_category_input"),
+                colors = studyFieldColors(),
+              )
               Row(
-                modifier = Modifier.fillMaxWidth().padding(8.dp),
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.End,
                 verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(6.dp),
               ) {
-                OutlinedTextField(
-                  value = renameCategoryInput,
-                  onValueChange = {
-                    renameCategoryInput = it
-                    saveError = null
+                TextButton(
+                  onClick = {
+                    showInlineRenameCategory = false
+                    renameCategoryInput = ""
                   },
-                  label = { Text("Rename Category") },
-                  singleLine = true,
-                  shape = RoundedCornerShape(12.dp),
-                  modifier = Modifier.weight(1f).testTag("inline_rename_category_input"),
-                  colors = studyFieldColors(),
-                )
+                  enabled = !uiState.isBusy,
+                ) {
+                  Text("Cancel")
+                }
                 TextButton(
                   onClick = {
                     onRenameCategory(
@@ -1005,30 +1022,32 @@ private fun QuestionEditorDialog(
                   Text("Save", fontWeight = FontWeight.Bold, color = RoyalPurple)
                 }
               }
-            } else {
-              Row(
-                modifier = Modifier.fillMaxWidth().padding(horizontal = 10.dp, vertical = 2.dp),
-                verticalAlignment = Alignment.CenterVertically,
+            }
+          } else {
+            Row(
+              modifier = Modifier.fillMaxWidth().padding(horizontal = 10.dp, vertical = 2.dp),
+              verticalAlignment = Alignment.CenterVertically,
+            ) {
+              Text(
+                text = "Selected: ${selectedCategory.label}",
+                style = MaterialTheme.typography.labelMedium,
+                color = DarkNavy,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+                modifier = Modifier.weight(1f),
+              )
+              IconButton(
+                onClick = {
+                  renameCategoryInput = selectedCategory.label
+                  showInlineRenameCategory = true
+                  showInlineAddCategory = false
+                },
+                enabled = !uiState.isBusy,
+                modifier = Modifier.testTag("inline_edit_selected_category_button"),
               ) {
-                Text(
-                  text = "Selected: ${selectedCategory.label}",
-                  style = MaterialTheme.typography.labelMedium,
-                  color = DarkNavy,
-                  maxLines = 1,
-                  overflow = TextOverflow.Ellipsis,
-                  modifier = Modifier.weight(1f),
-                )
-                IconButton(
-                  onClick = {
-                    renameCategoryInput = selectedCategory.label
-                    showInlineRenameCategory = true
-                    showInlineAddCategory = false
-                  },
-                  enabled = !uiState.isBusy,
-                  modifier = Modifier.testTag("inline_edit_selected_category_button"),
-                ) {
-                  Icon(Icons.Rounded.Edit, contentDescription = "Edit category", tint = ElectricBlue, modifier = Modifier.size(18.dp))
-                }
+                Icon(Icons.Rounded.Edit, contentDescription = "Edit category", tint = ElectricBlue, modifier = Modifier.size(18.dp))
+              }
+              if (categoriesInDialog.size > 1) {
                 IconButton(
                   onClick = { pendingDeleteSelectedCategory = selectedCategory },
                   enabled = !uiState.isBusy,
@@ -1280,7 +1299,9 @@ private fun QuestionEditorDialog(
           cat,
           {
             if (selectedCategory.raw.equals(cat.raw, ignoreCase = true)) {
-              selectedCategory = QuestionCategory.IMPORTANT
+              selectedCategory =
+                categoriesInDialog.firstOrNull { !it.raw.equals(cat.raw, ignoreCase = true) }
+                  ?: QuestionCategory.IMPORTANT
             }
             onDone()
           },
@@ -1293,11 +1314,14 @@ private fun QuestionEditorDialog(
 
   pendingDeleteSelectedCategory?.let { cat ->
     val affectedCount = snapshot.questions.count { it.category.raw.equals(cat.raw, ignoreCase = true) }
+    val fallbackCat =
+      categoriesInDialog.firstOrNull { !it.raw.equals(cat.raw, ignoreCase = true) }
+        ?: QuestionCategory.IMPORTANT
     ConfirmDeleteDialog(
       title = "Delete Category",
       message =
         if (affectedCount > 0) {
-          "Delete \"${cat.label}\"? $affectedCount question(s) using it will move to Important / PDF."
+          "Delete \"${cat.label}\"? $affectedCount question(s) using it will move to ${fallbackCat.shortLabel}."
         } else {
           "Delete category \"${cat.label}\"?"
         },
@@ -1306,7 +1330,7 @@ private fun QuestionEditorDialog(
         onDeleteCategory(
           cat,
           {
-            selectedCategory = QuestionCategory.IMPORTANT
+            selectedCategory = fallbackCat
             pendingDeleteSelectedCategory = null
             showInlineRenameCategory = false
           },

@@ -122,6 +122,50 @@ data class QuestionCategory(
       }
       return ordered.values.toList()
     }
+
+    fun mergeConfigured(
+      configured: List<QuestionCategory>,
+      questions: List<StudyQuestion>,
+    ): List<QuestionCategory> {
+      if (configured.isEmpty()) return allFromQuestions(questions)
+      val ordered = LinkedHashMap<String, QuestionCategory>()
+      (configured + questions.map { it.category }).forEach { cat ->
+        val key = cat.raw.trim().lowercase()
+        if (key.isNotBlank() && !ordered.containsKey(key)) {
+          ordered[key] = cat
+        }
+      }
+      return ordered.values.toList()
+    }
+
+    fun forStudent(
+      questions: List<StudyQuestion>,
+      configured: List<QuestionCategory> = emptyList(),
+    ): List<QuestionCategory> {
+      if (questions.isEmpty()) {
+        return configured.ifEmpty { defaults }
+      }
+      val ordered = LinkedHashMap<String, QuestionCategory>()
+      val questionCats = questions.map { it.category }
+      val seed =
+        if (configured.isNotEmpty()) {
+          configured.filter { cfg ->
+            questionCats.any { it.raw.equals(cfg.raw, ignoreCase = true) }
+          } + questionCats
+        } else {
+          defaults.filter { def ->
+            questionCats.any { it.raw.equals(def.raw, ignoreCase = true) } ||
+              (def == PDF && questions.any { it.hasPdf })
+          } + questionCats
+        }
+      seed.forEach { cat ->
+        val key = cat.raw.trim().lowercase()
+        if (key.isNotBlank() && !ordered.containsKey(key)) {
+          ordered[key] = cat
+        }
+      }
+      return ordered.values.toList()
+    }
   }
 }
 

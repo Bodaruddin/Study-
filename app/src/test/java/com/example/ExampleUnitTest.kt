@@ -245,4 +245,30 @@ class ExampleUnitTest {
       all.map { it.raw.lowercase() },
     )
   }
+
+  @Test
+  fun questionCategory_mergeConfiguredAndForStudentRespectEditedAndDeletedDefaults() {
+    val configured =
+      listOf(
+        QuestionCategory.PREVIOUS,
+        QuestionCategory(raw = "Half Yearly", label = "Half Yearly", shortLabel = "Half Yearly"),
+      )
+    val questions =
+      listOf(
+        StudyQuestion(
+          id = "q-1",
+          classId = "cls-10",
+          subjectId = "sub-10",
+          category = QuestionCategory.custom("Half Yearly"),
+          questionText = "2026 Half Yearly Paper",
+          answerText = "All chapters",
+        ),
+      )
+
+    val adminList = QuestionCategory.mergeConfigured(configured, questions)
+    assertEquals(listOf("previous", "half yearly"), adminList.map { it.raw.lowercase() })
+
+    val studentList = QuestionCategory.forStudent(questions, configured)
+    assertEquals(listOf("half yearly"), studentList.map { it.raw.lowercase() })
+  }
 }

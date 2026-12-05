@@ -9,6 +9,7 @@ import androidx.datastore.preferences.core.stringPreferencesKey
 import androidx.datastore.preferences.core.stringSetPreferencesKey
 import androidx.datastore.preferences.preferencesDataStore
 import com.example.data.model.AuthSession
+import com.example.data.model.QuestionCategory
 import com.example.data.model.UserProfile
 import com.example.data.model.UserRole
 import java.io.File
@@ -21,6 +22,8 @@ import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.withContext
+import org.json.JSONArray
+import org.json.JSONObject
 
 private val Context.sessionDataStore by preferencesDataStore(name = "studyhub_session")
 private val Context.backendConfigDataStore by preferencesDataStore(name = "studyhub_backend_config")
@@ -46,6 +49,7 @@ class SessionPreferences(private val context: Context) {
     val SUPABASE_ANON_KEY = stringPreferencesKey("supabase_anon_key")
     val DEFAULT_ADMIN_SEEDED = booleanPreferencesKey("default_admin_seeded")
     val CUSTOM_QUESTION_CATEGORIES = stringSetPreferencesKey("custom_question_categories")
+    val QUESTION_CATEGORIES_CONFIG = stringPreferencesKey("question_categories_config")
   }
 
   suspend fun saveSession(session: AuthSession) {
@@ -120,43 +124,135 @@ class SessionPreferences(private val context: Context) {
     }
   }
 
-  fun observeCustomQuestionCategories(): Flow<List<String>> =
-    context.backendConfigDataStore.data.map { prefs ->
-      prefs[BackendKeys.CUSTOM_QUESTION_CATEGORIES].orEmpty().sortedBy { it.lowercase() }
+  private fun decodeCategories(
+    jsonRaw: String?,
+    legacyCustomNames: Set<String>,
+  ): List<QuestionCategory> {
+    if (!jsonRaw.isNullOrBlank()) {
+      val parsed =
+        runCatching {
+          val arr = JSONArray(jsonRaw)
+          buildList {
+            for (i in 0 until arr.length()) {
+              val obj = arr.optJSONObject(i) ?: continue
+              val raw = obj.optString("raw").trim()
+              if (raw.isBlank()) continue
+              val label = obj.optString("label").trim().ifBlank { raw }
+              val shortLabel = obj.optString("shortLabel").trim().ifBlank { label }
+              add(QuestionCategory(raw = raw, label = label, shortLabel = shortLabel))
+            }
+          }
+        }.getOrDefault(emptyList())
+      if (parsed.isNotEmpty()) return parsed
     }
+    val legacyCustom = legacyCustomNames.sortedBy { it.lowercase() }.map { QuestionCategory.custom(it) }
+    val ordered = LinkedHashMap<String, QuestionCategory>()
+    (QuestionCategory.defaults + legacyCustom).forEach { cat ->
+      val key = cat.raw.trim().lowercase()
+      if (key.isNotBlank() && !ordered.containsKey(key)) {
+        ordered[key] = cat
+      }
+    }
+    return ordered.values.toList()
+  }
+
+  private fun encodeCategories(categories: List<QuestionCategory>): String =
+    JSONArray().apply {
+      categories.forEach { cat ->
+        put(
+          JSONObject()
+            .put("raw", cat.raw)
+            .put("label", cat.label)
+            .put("shortLabel", cat.shortLabel)
+        )
+      }
+    }.toString()
+
+  fun observeCustomQuestionCategories(): Flow<List<QuestionCategory>> =
+    context.backendConfigDataStore.data.map { prefs ->
+      decodeCategories(
+        jsonRaw = prefs[BackendKeys.QUESTION_CATEGORIES_CONFIG],
+        legacyCustomNames = prefs[BackendKeys.CUSTOM_QUESTION_CATEGORIES].orEmpty(),
+      )
+    }
+
+  suspend fun getQuestionCategories(): List<QuestionCategory> {
+    val prefs = context.backendConfigDataStore.data.first()
+    return decodeCategories(
+      jsonRaw = prefs[BackendKeys.QUESTION_CATEGORIES_CONFIG],
+      legacyCustomNames = prefs[BackendKeys.CUSTOM_QUESTION_CATEGORIES].orEmpty(),
+    )
+  }
 
   suspend fun addCustomQuestionCategory(name: String) {
     val clean = name.trim()
     if (clean.isBlank()) return
     context.backendConfigDataStore.edit { prefs ->
-      val current = prefs[BackendKeys.CUSTOM_QUESTION_CATEGORIES].orEmpty()
-      if (current.none { it.equals(clean, ignoreCase = true) }) {
-        prefs[BackendKeys.CUSTOM_QUESTION_CATEGORIES] = current + clean
+      val current =
+        decodeCategories(
+          jsonRaw = prefs[BackendKeys.QUESTION_CATEGORIES_CONFIG],
+          legacyCustomNames = prefs[BackendKeys.CUSTOM_QUESTION_CATEGORIES].orEmpty(),
+        )
+      if (current.none { it.raw.equals(clean, ignoreCase = true) || it.label.equals(clean, ignoreCase = true) }) {
+        val added = QuestionCategory(raw = clean, label = clean, shortLabel = clean)
+        prefs[BackendKeys.QUESTION_CATEGORIES_CONFIG] = encodeCategories(current + added)
+      } else if (prefs[BackendKeys.QUESTION_CATEGORIES_CONFIG] == null) {
+        prefs[BackendKeys.QUESTION_CATEGORIES_CONFIG] = encodeCategories(current)
       }
     }
   }
 
-  suspend fun renameCustomQuestionCategory(oldName: String, newName: String) {
-    val cleanOld = oldName.trim()
-    val cleanNew = newName.trim()
-    if (cleanOld.isBlank() || cleanNew.isBlank()) return
+  suspend fun renameCustomQuestionCategory(oldRaw: String, newCategory: QuestionCategory) {
+    val cleanOld = oldRaw.trim()
+    if (cleanOld.isBlank() || newCategory.raw.isBlank()) return
     context.backendConfigDataStore.edit { prefs ->
-      val current = prefs[BackendKeys.CUSTOM_QUESTION_CATEGORIES].orEmpty()
-      val filtered = current.filterNot { it.equals(cleanOld, ignoreCase = true) }.toMutableSet()
-      if (filtered.none { it.equals(cleanNew, ignoreCase = true) }) {
-        filtered.add(cleanNew)
+      val current =
+        decodeCategories(
+          jsonRaw = prefs[BackendKeys.QUESTION_CATEGORIES_CONFIG],
+          legacyCustomNames = prefs[BackendKeys.CUSTOM_QUESTION_CATEGORIES].orEmpty(),
+        )
+      val updated = mutableListOf<QuestionCategory>()
+      var inserted = false
+      current.forEach { cat ->
+        if (cat.raw.equals(cleanOld, ignoreCase = true)) {
+          if (!inserted && updated.none { it.raw.equals(newCategory.raw, ignoreCase = true) }) {
+            updated.add(newCategory)
+            inserted = true
+          }
+        } else if (!cat.raw.equals(newCategory.raw, ignoreCase = true)) {
+          updated.add(cat)
+        }
       }
-      prefs[BackendKeys.CUSTOM_QUESTION_CATEGORIES] = filtered
+      if (!inserted) {
+        updated.add(newCategory)
+      }
+      prefs[BackendKeys.QUESTION_CATEGORIES_CONFIG] = encodeCategories(updated)
+      val legacy = prefs[BackendKeys.CUSTOM_QUESTION_CATEGORIES].orEmpty()
+      if (legacy.any { it.equals(cleanOld, ignoreCase = true) }) {
+        prefs[BackendKeys.CUSTOM_QUESTION_CATEGORIES] =
+          legacy.filterNot { it.equals(cleanOld, ignoreCase = true) }.toSet()
+      }
     }
   }
 
-  suspend fun deleteCustomQuestionCategory(name: String) {
-    val clean = name.trim()
+  suspend fun deleteCustomQuestionCategory(raw: String) {
+    val clean = raw.trim()
     if (clean.isBlank()) return
     context.backendConfigDataStore.edit { prefs ->
-      val current = prefs[BackendKeys.CUSTOM_QUESTION_CATEGORIES].orEmpty()
-      prefs[BackendKeys.CUSTOM_QUESTION_CATEGORIES] =
-        current.filterNot { it.equals(clean, ignoreCase = true) }.toSet()
+      val current =
+        decodeCategories(
+          jsonRaw = prefs[BackendKeys.QUESTION_CATEGORIES_CONFIG],
+          legacyCustomNames = prefs[BackendKeys.CUSTOM_QUESTION_CATEGORIES].orEmpty(),
+        )
+      val remaining = current.filterNot { it.raw.equals(clean, ignoreCase = true) }
+      if (remaining.isNotEmpty()) {
+        prefs[BackendKeys.QUESTION_CATEGORIES_CONFIG] = encodeCategories(remaining)
+      }
+      val legacy = prefs[BackendKeys.CUSTOM_QUESTION_CATEGORIES].orEmpty()
+      if (legacy.any { it.equals(clean, ignoreCase = true) }) {
+        prefs[BackendKeys.CUSTOM_QUESTION_CATEGORIES] =
+          legacy.filterNot { it.equals(clean, ignoreCase = true) }.toSet()
+      }
     }
   }
 }

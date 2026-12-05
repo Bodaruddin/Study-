@@ -98,7 +98,7 @@ fun StudentQuestionsScreen(
 
   val allCategories =
     remember(snapshot.questions, uiState.customQuestionCategories) {
-      QuestionCategory.allFromQuestions(snapshot.questions, uiState.customQuestionCategories)
+      QuestionCategory.forStudent(snapshot.questions, uiState.customQuestionCategories)
     }
 
   var selectedCategory by remember { mutableStateOf<QuestionCategory?>(null) }

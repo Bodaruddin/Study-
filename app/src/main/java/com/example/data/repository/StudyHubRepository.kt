@@ -210,15 +210,13 @@ class StudyHubRepository(
   private val _localReadNotificationIds = MutableStateFlow<Set<String>>(emptySet())
 
   fun observeCustomQuestionCategories(): Flow<List<QuestionCategory>> =
-    sessionPrefs.observeCustomQuestionCategories().map { names ->
-      names.map { QuestionCategory.custom(it) }
-    }
+    sessionPrefs.observeCustomQuestionCategories()
 
   suspend fun addCustomQuestionCategory(name: String): QuestionCategory? {
     val clean = name.trim()
     if (clean.isBlank()) return null
     sessionPrefs.addCustomQuestionCategory(clean)
-    return QuestionCategory.custom(clean)
+    return QuestionCategory(raw = clean, label = clean, shortLabel = clean)
   }
 
   suspend fun renameCustomQuestionCategory(
@@ -229,13 +227,15 @@ class StudyHubRepository(
     if (clean.isBlank()) {
       return Result.failure(IllegalArgumentException("Enter a category name."))
     }
-    if (oldCategory.isBuiltIn) {
-      return Result.failure(IllegalArgumentException("Default categories cannot be renamed."))
+    val currentCategories = sessionPrefs.getQuestionCategories()
+    if (currentCategories.any {
+        !it.raw.equals(oldCategory.raw, ignoreCase = true) &&
+          (it.raw.equals(clean, ignoreCase = true) || it.label.equals(clean, ignoreCase = true))
+      }
+    ) {
+      return Result.failure(IllegalArgumentException("Category \"$clean\" already exists."))
     }
-    val newCat = QuestionCategory.custom(clean)
-    if (newCat.isBuiltIn) {
-      return Result.failure(IllegalArgumentException("\"$clean\" is a built-in category name."))
-    }
+    val newCat = QuestionCategory(raw = clean, label = clean, shortLabel = clean)
 
     val existingQuestions =
       if (_isRemoteMode.value) _remoteSnapshot.value.questions
@@ -263,22 +263,28 @@ class StudyHubRepository(
       }
     }
 
-    sessionPrefs.renameCustomQuestionCategory(oldCategory.raw, newCat.raw)
+    sessionPrefs.renameCustomQuestionCategory(oldCategory.raw, newCat)
     return Result.success(newCat)
   }
 
   suspend fun deleteCustomQuestionCategory(category: QuestionCategory): Result<Unit> {
-    if (category.isBuiltIn) {
-      return Result.failure(IllegalArgumentException("Default categories cannot be deleted."))
+    val currentCategories = sessionPrefs.getQuestionCategories()
+    val remaining = currentCategories.filterNot { it.raw.equals(category.raw, ignoreCase = true) }
+    if (remaining.isEmpty()) {
+      return Result.failure(IllegalArgumentException("Keep at least 1 category. Add another category before deleting this one."))
     }
+
     val existingQuestions =
       if (_isRemoteMode.value) _remoteSnapshot.value.questions
       else dao.observeQuestions().first().map { it.toDomain() }
     val matching =
       existingQuestions.filter { it.category.raw.equals(category.raw, ignoreCase = true) }
 
+    val defaultFallback = remaining.first()
+    val pdfFallback = remaining.firstOrNull { it.raw.equals(QuestionCategory.PDF.raw, ignoreCase = true) }
+
     for (q in matching) {
-      val fallbackCat = if (q.hasPdf) QuestionCategory.PDF else QuestionCategory.IMPORTANT
+      val fallbackCat = if (q.hasPdf && pdfFallback != null) pdfFallback else defaultFallback
       val res =
         saveQuestion(
           existingQuestion = q,
