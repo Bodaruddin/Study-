@@ -212,6 +212,9 @@ class StudyHubRepository(
   fun observeCustomQuestionCategories(): Flow<List<QuestionCategory>> =
     sessionPrefs.observeCustomQuestionCategories()
 
+  suspend fun getQuestionCategories(): List<QuestionCategory> =
+    sessionPrefs.getQuestionCategories()
+
   suspend fun addCustomQuestionCategory(name: String): QuestionCategory? {
     val clean = name.trim()
     if (clean.isBlank()) return null
@@ -227,7 +230,10 @@ class StudyHubRepository(
     if (clean.isBlank()) {
       return Result.failure(IllegalArgumentException("Enter a category name."))
     }
-    val currentCategories = sessionPrefs.getQuestionCategories()
+    val existingQuestions =
+      if (_isRemoteMode.value) _remoteSnapshot.value.questions
+      else dao.observeQuestions().first().map { it.toDomain() }
+    val currentCategories = QuestionCategory.mergeConfigured(sessionPrefs.getQuestionCategories(), existingQuestions)
     if (currentCategories.any {
         !it.raw.equals(oldCategory.raw, ignoreCase = true) &&
           (it.raw.equals(clean, ignoreCase = true) || it.label.equals(clean, ignoreCase = true))
@@ -237,9 +243,6 @@ class StudyHubRepository(
     }
     val newCat = QuestionCategory(raw = clean, label = clean, shortLabel = clean)
 
-    val existingQuestions =
-      if (_isRemoteMode.value) _remoteSnapshot.value.questions
-      else dao.observeQuestions().first().map { it.toDomain() }
     val matching =
       existingQuestions.filter { it.category.raw.equals(oldCategory.raw, ignoreCase = true) }
 
@@ -263,22 +266,25 @@ class StudyHubRepository(
       }
     }
 
-    sessionPrefs.renameCustomQuestionCategory(oldCategory.raw, newCat)
+    sessionPrefs.renameCustomQuestionCategory(oldCategory.raw, newCat, currentCategories)
     return Result.success(newCat)
   }
 
   suspend fun deleteCustomQuestionCategory(category: QuestionCategory): Result<Unit> {
-    val currentCategories = sessionPrefs.getQuestionCategories()
-    val remaining = currentCategories.filterNot { it.raw.equals(category.raw, ignoreCase = true) }
+    val existingQuestions =
+      if (_isRemoteMode.value) _remoteSnapshot.value.questions
+      else dao.observeQuestions().first().map { it.toDomain() }
+    val currentCategories = QuestionCategory.mergeConfigured(sessionPrefs.getQuestionCategories(), existingQuestions)
+    val remaining = com.example.data.model.QuestionCategoryCodec.removeCategory(currentCategories, category.raw)
     if (remaining.isEmpty()) {
       return Result.failure(IllegalArgumentException("Keep at least 1 category. Add another category before deleting this one."))
     }
 
-    val existingQuestions =
-      if (_isRemoteMode.value) _remoteSnapshot.value.questions
-      else dao.observeQuestions().first().map { it.toDomain() }
     val matching =
-      existingQuestions.filter { it.category.raw.equals(category.raw, ignoreCase = true) }
+      existingQuestions.filter {
+        it.category.raw.equals(category.raw, ignoreCase = true) ||
+          it.category.label.equals(category.label, ignoreCase = true)
+      }
 
     val defaultFallback = remaining.first()
     val pdfFallback = remaining.firstOrNull { it.raw.equals(QuestionCategory.PDF.raw, ignoreCase = true) }
@@ -304,7 +310,7 @@ class StudyHubRepository(
       }
     }
 
-    sessionPrefs.deleteCustomQuestionCategory(category.raw)
+    sessionPrefs.deleteCustomQuestionCategory(category.raw, currentCategories)
     return Result.success(Unit)
   }
 
@@ -2037,7 +2043,7 @@ class StudyHubRepository(
     return if (api != null) {
       withContext(Dispatchers.IO) {
         runCatching {
-          val res = api.deleteQuestion(SupabaseConfig.anonKey, requireBearer(), "eq.$questionId")
+          val res = withValidBearer { bearer -> api.deleteQuestion(SupabaseConfig.anonKey, bearer, "eq.$questionId") }
           if (!res.isSuccessful) error("Delete failed (${res.code()})")
           _remoteSnapshot.update { snap ->
             snap.copy(questions = snap.questions.filterNot { it.id == questionId })

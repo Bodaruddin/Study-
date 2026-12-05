@@ -104,6 +104,12 @@ class StudyHubViewModel(private val repository: StudyHubRepository) : ViewModel(
     _uiState.update { it.copy(isLoading = showLoading, currentUser = session.user, errorMessage = null) }
     observerJob =
       viewModelScope.launch {
+        launch {
+          val cats = runCatching { repository.getQuestionCategories() }.getOrNull()
+          if (cats != null) {
+            _uiState.update { it.copy(customQuestionCategories = cats) }
+          }
+        }
         if (!repository.hasInitialSnapshotLoaded()) {
           launch { repository.syncRemoteOnLaunch() }
         }
@@ -199,7 +205,8 @@ class StudyHubViewModel(private val repository: StudyHubRepository) : ViewModel(
     viewModelScope.launch {
       repository.signOut()
       val hasAdmin = repository.hasAnyLocalAdmin()
-      _uiState.value = StudyHubUiState(toastMessage = message)
+      val preservedCategories = _uiState.value.customQuestionCategories
+      _uiState.value = StudyHubUiState(toastMessage = message, customQuestionCategories = preservedCategories)
       _authState.value =
         AuthUiState.Unauthenticated(
           hasLocalAdmin = hasAdmin,
@@ -222,7 +229,8 @@ class StudyHubViewModel(private val repository: StudyHubRepository) : ViewModel(
             observerJob?.cancel()
             observerJob = null
           }
-          _uiState.value = StudyHubUiState(toastMessage = message)
+          val preservedCategories = _uiState.value.customQuestionCategories
+          _uiState.value = StudyHubUiState(toastMessage = message, customQuestionCategories = preservedCategories)
           _authState.value =
             AuthUiState.Unauthenticated(
               hasLocalAdmin = true,
@@ -246,11 +254,13 @@ class StudyHubViewModel(private val repository: StudyHubRepository) : ViewModel(
       val res = repository.disconnectRuntimeSupabase()
       val stillRemote = res.getOrDefault(false)
       val hasAdmin = repository.hasAnyLocalAdmin()
+      val preservedCategories = _uiState.value.customQuestionCategories
       _uiState.value =
         StudyHubUiState(
           toastMessage =
             if (stillRemote) "Reverted to build-time Supabase config. Please sign in."
             else "Switched to Local SQLite Database. Please sign in.",
+          customQuestionCategories = preservedCategories,
         )
       _authState.value =
         AuthUiState.Unauthenticated(
@@ -383,6 +393,10 @@ class StudyHubViewModel(private val repository: StudyHubRepository) : ViewModel(
     viewModelScope.launch {
       val cat = repository.addCustomQuestionCategory(clean)
       if (cat != null) {
+        val refreshed = runCatching { repository.getQuestionCategories() }.getOrNull()
+        if (refreshed != null) {
+          _uiState.update { it.copy(customQuestionCategories = refreshed) }
+        }
         onAdded(cat)
       }
     }
@@ -406,7 +420,14 @@ class StudyHubViewModel(private val repository: StudyHubRepository) : ViewModel(
         val res = repository.renameCustomQuestionCategory(oldCategory, clean)
         res.fold(
           onSuccess = { updated ->
-            _uiState.update { it.copy(isBusy = false, toastMessage = "Category renamed to ${updated.shortLabel}") }
+            val refreshed = runCatching { repository.getQuestionCategories() }.getOrNull()
+            _uiState.update { state ->
+              state.copy(
+                isBusy = false,
+                customQuestionCategories = refreshed ?: state.customQuestionCategories,
+                toastMessage = "Category renamed to ${updated.shortLabel}",
+              )
+            }
             onRenamed(updated)
           },
           onFailure = { err ->
@@ -433,7 +454,14 @@ class StudyHubViewModel(private val repository: StudyHubRepository) : ViewModel(
         val res = repository.deleteCustomQuestionCategory(category)
         res.fold(
           onSuccess = {
-            _uiState.update { it.copy(isBusy = false, toastMessage = "Category deleted") }
+            val refreshed = runCatching { repository.getQuestionCategories() }.getOrNull()
+            _uiState.update { state ->
+              state.copy(
+                isBusy = false,
+                customQuestionCategories = refreshed ?: state.customQuestionCategories,
+                toastMessage = "Category deleted",
+              )
+            }
             onDeleted()
           },
           onFailure = { err ->

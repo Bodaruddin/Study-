@@ -169,6 +169,206 @@ data class QuestionCategory(
   }
 }
 
+object QuestionCategoryCodec {
+  fun decode(
+    jsonRaw: String?,
+    legacyCustomNames: Set<String> = emptySet(),
+  ): List<QuestionCategory> {
+    if (!jsonRaw.isNullOrBlank()) {
+      val parsed = parseJsonArray(jsonRaw)
+      if (parsed.isNotEmpty()) return parsed
+    }
+    val legacyCustom = legacyCustomNames.sortedBy { it.lowercase() }.map { QuestionCategory.custom(it) }
+    val ordered = LinkedHashMap<String, QuestionCategory>()
+    (QuestionCategory.defaults + legacyCustom).forEach { cat ->
+      val key = cat.raw.trim().lowercase()
+      if (key.isNotBlank() && !ordered.containsKey(key)) {
+        ordered[key] = cat
+      }
+    }
+    return ordered.values.toList()
+  }
+
+  fun encode(categories: List<QuestionCategory>): String =
+    buildString {
+      append('[')
+      categories.forEachIndexed { index, cat ->
+        if (index > 0) append(',')
+        append("{\"raw\":\"")
+        append(escapeJson(cat.raw))
+        append("\",\"label\":\"")
+        append(escapeJson(cat.label))
+        append("\",\"shortLabel\":\"")
+        append(escapeJson(cat.shortLabel))
+        append("\"}")
+      }
+      append(']')
+    }
+
+  fun removeCategory(
+    current: List<QuestionCategory>,
+    rawOrLabel: String,
+  ): List<QuestionCategory> {
+    val clean = rawOrLabel.trim()
+    if (clean.isBlank()) return current
+    val byRaw = current.filterNot { it.raw.trim().equals(clean, ignoreCase = true) }
+    if (byRaw.size < current.size) return byRaw
+    return current.filterNot {
+      it.label.trim().equals(clean, ignoreCase = true) ||
+        it.shortLabel.trim().equals(clean, ignoreCase = true)
+    }
+  }
+
+  fun renameCategory(
+    current: List<QuestionCategory>,
+    oldRaw: String,
+    newCategory: QuestionCategory,
+  ): List<QuestionCategory> {
+    val cleanOld = oldRaw.trim()
+    if (cleanOld.isBlank() || newCategory.raw.isBlank()) return current
+    val updated = mutableListOf<QuestionCategory>()
+    var inserted = false
+    current.forEach { cat ->
+      if (cat.raw.trim().equals(cleanOld, ignoreCase = true)) {
+        if (!inserted && updated.none { it.raw.trim().equals(newCategory.raw.trim(), ignoreCase = true) }) {
+          updated.add(newCategory)
+          inserted = true
+        }
+      } else if (!cat.raw.trim().equals(newCategory.raw.trim(), ignoreCase = true)) {
+        updated.add(cat)
+      }
+    }
+    if (!inserted) {
+      updated.add(newCategory)
+    }
+    return updated
+  }
+
+  private fun escapeJson(value: String): String =
+    buildString(value.length) {
+      for (ch in value) {
+        when (ch) {
+          '\\' -> append("\\\\")
+          '"' -> append("\\\"")
+          '\n' -> append("\\n")
+          '\r' -> append("\\r")
+          '\t' -> append("\\t")
+          else -> append(ch)
+        }
+      }
+    }
+
+  private fun parseJsonArray(jsonRaw: String): List<QuestionCategory> {
+    val objects = extractObjectStrings(jsonRaw)
+    if (objects.isEmpty()) return emptyList()
+    val ordered = LinkedHashMap<String, QuestionCategory>()
+    for (objStr in objects) {
+      val fields = parseObjectFields(objStr)
+      val raw = fields["raw"]?.trim().orEmpty()
+      if (raw.isBlank()) continue
+      val label = fields["label"]?.trim()?.ifBlank { raw } ?: raw
+      val shortLabel = fields["shortLabel"]?.trim()?.ifBlank { label } ?: label
+      val key = raw.lowercase()
+      if (!ordered.containsKey(key)) {
+        ordered[key] = QuestionCategory(raw = raw, label = label, shortLabel = shortLabel)
+      }
+    }
+    return ordered.values.toList()
+  }
+
+  private fun extractObjectStrings(json: String): List<String> {
+    val result = mutableListOf<String>()
+    var inString = false
+    var escaped = false
+    var depth = 0
+    var startIdx = -1
+    for (i in json.indices) {
+      val ch = json[i]
+      if (escaped) {
+        escaped = false
+        continue
+      }
+      if (ch == '\\' && inString) {
+        escaped = true
+        continue
+      }
+      if (ch == '"') {
+        inString = !inString
+        continue
+      }
+      if (!inString) {
+        if (ch == '{') {
+          if (depth == 0) startIdx = i
+          depth++
+        } else if (ch == '}' && depth > 0) {
+          depth--
+          if (depth == 0 && startIdx >= 0) {
+            result.add(json.substring(startIdx, i + 1))
+            startIdx = -1
+          }
+        }
+      }
+    }
+    return result
+  }
+
+  private fun parseObjectFields(objStr: String): Map<String, String> {
+    val fields = LinkedHashMap<String, String>()
+    var i = 0
+    val n = objStr.length
+    fun skipWhitespace() {
+      while (i < n && (objStr[i].isWhitespace() || objStr[i] == '{' || objStr[i] == ',' || objStr[i] == '}')) {
+        i++
+      }
+    }
+    fun readJsonString(): String? {
+      while (i < n && objStr[i] != '"') {
+        if (objStr[i] == '}') return null
+        i++
+      }
+      if (i >= n) return null
+      i++ // skip opening quote
+      val sb = StringBuilder()
+      while (i < n) {
+        val ch = objStr[i++]
+        when {
+          ch == '\\' && i < n -> {
+            val esc = objStr[i++]
+            when (esc) {
+              '\\' -> sb.append('\\')
+              '"' -> sb.append('"')
+              'n' -> sb.append('\n')
+              'r' -> sb.append('\r')
+              't' -> sb.append('\t')
+              else -> sb.append(esc)
+            }
+          }
+          ch == '"' -> return sb.toString()
+          else -> sb.append(ch)
+        }
+      }
+      return null
+    }
+
+    while (i < n) {
+      skipWhitespace()
+      if (i >= n) break
+      val key = readJsonString() ?: break
+      while (i < n && objStr[i] != ':') i++
+      if (i >= n) break
+      i++ // skip ':'
+      while (i < n && objStr[i].isWhitespace()) i++
+      if (i < n && objStr[i] == '"') {
+        val value = readJsonString() ?: break
+        fields[key] = value
+      } else {
+        while (i < n && objStr[i] != ',' && objStr[i] != '}') i++
+      }
+    }
+    return fields
+  }
+}
+
 data class StudyQuestion(
   val id: String,
   val classId: String,

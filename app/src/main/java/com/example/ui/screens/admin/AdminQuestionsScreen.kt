@@ -34,6 +34,8 @@ import androidx.compose.material.icons.rounded.Edit
 import androidx.compose.material.icons.rounded.History
 import androidx.compose.material.icons.rounded.UploadFile
 import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.Button
+import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.ExposedDropdownMenuBox
@@ -143,6 +145,12 @@ fun AdminQuestionsScreen(
     }
 
   var selectedFilter by remember { mutableStateOf<QuestionCategory?>(null) }
+  LaunchedEffect(allCategories) {
+    val filter = selectedFilter
+    if (filter != null && allCategories.none { it.raw.equals(filter.raw, ignoreCase = true) }) {
+      selectedFilter = null
+    }
+  }
   var showEditor by remember(openAddInitially, initialEditQuestion) {
     mutableStateOf(openAddInitially || initialEditQuestion != null)
   }
@@ -547,6 +555,9 @@ private fun ManageQuestionCategoriesDialog(
         modifier = Modifier.fillMaxWidth().verticalScroll(rememberScrollState()),
         verticalArrangement = Arrangement.spacedBy(10.dp),
       ) {
+        if (isBusy) {
+          LinearProgressIndicator(modifier = Modifier.fillMaxWidth(), color = RoyalPurple)
+        }
         Row(
           modifier = Modifier.fillMaxWidth(),
           verticalAlignment = Alignment.CenterVertically,
@@ -584,16 +595,35 @@ private fun ManageQuestionCategoriesDialog(
         }
 
         if (!errorText.isNullOrBlank()) {
-          Text(errorText!!, style = MaterialTheme.typography.bodySmall, color = DangerRed)
+          Surface(
+            modifier = Modifier.fillMaxWidth(),
+            shape = RoundedCornerShape(12.dp),
+            color = Color(0xFFFEF2F2),
+          ) {
+            Text(
+              text = errorText!!,
+              style = MaterialTheme.typography.bodySmall,
+              color = DangerRed,
+              modifier = Modifier.padding(10.dp),
+            )
+          }
         }
 
         categories.forEach { cat ->
           val count = questions.count { it.category.raw.equals(cat.raw, ignoreCase = true) }
           val isEditingThis = editingCategory?.raw?.equals(cat.raw, ignoreCase = true) == true
+          val isDeletingThis = deletingCategory?.raw?.equals(cat.raw, ignoreCase = true) == true
+          val fallbackLabel =
+            categories.firstOrNull { !it.raw.equals(cat.raw, ignoreCase = true) }?.shortLabel ?: "another category"
           Surface(
-            modifier = Modifier.fillMaxWidth().border(1.dp, Color(0xFFCBD5E1), RoundedCornerShape(14.dp)),
+            modifier =
+              Modifier.fillMaxWidth().border(
+                1.dp,
+                if (isDeletingThis) DangerRed.copy(alpha = 0.5f) else Color(0xFFCBD5E1),
+                RoundedCornerShape(14.dp),
+              ),
             shape = RoundedCornerShape(14.dp),
-            color = PureWhite,
+            color = if (isDeletingThis) Color(0xFFFEF2F2) else PureWhite,
           ) {
             if (isEditingThis) {
               Column(
@@ -646,6 +676,58 @@ private fun ManageQuestionCategoriesDialog(
                   }
                 }
               }
+            } else if (isDeletingThis) {
+              Column(
+                modifier = Modifier.padding(12.dp),
+                verticalArrangement = Arrangement.spacedBy(8.dp),
+              ) {
+                Text(
+                  text = "Delete \"${cat.label}\"?",
+                  style = MaterialTheme.typography.titleSmall,
+                  fontWeight = FontWeight.Bold,
+                  color = DangerRed,
+                )
+                Text(
+                  text =
+                    if (count > 0) "$count existing question(s) in this category will move to $fallbackLabel."
+                    else "This category will be removed.",
+                  style = MaterialTheme.typography.bodySmall,
+                  color = DarkNavy,
+                )
+                Row(
+                  modifier = Modifier.fillMaxWidth(),
+                  horizontalArrangement = Arrangement.End,
+                  verticalAlignment = Alignment.CenterVertically,
+                ) {
+                  TextButton(
+                    onClick = { deletingCategory = null },
+                    enabled = !isBusy,
+                  ) {
+                    Text("Cancel")
+                  }
+                  Spacer(Modifier.width(6.dp))
+                  Button(
+                    onClick = {
+                      onDeleteCategory(
+                        cat,
+                        {
+                          deletingCategory = null
+                          errorText = null
+                        },
+                        { err ->
+                          deletingCategory = null
+                          errorText = err
+                        },
+                      )
+                    },
+                    enabled = !isBusy,
+                    colors = ButtonDefaults.buttonColors(containerColor = DangerRed),
+                    modifier = Modifier.testTag("confirm_delete_category_button_${cat.raw}"),
+                  ) {
+                    Text("Delete", color = PureWhite)
+                  }
+                }
+              }
             } else {
               Row(
                 modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
@@ -664,6 +746,7 @@ private fun ManageQuestionCategoriesDialog(
                   onClick = {
                     editingCategory = cat
                     editCategoryInput = cat.label
+                    deletingCategory = null
                     errorText = null
                   },
                   enabled = !isBusy,
@@ -673,7 +756,11 @@ private fun ManageQuestionCategoriesDialog(
                 }
                 if (categories.size > 1) {
                   IconButton(
-                    onClick = { deletingCategory = cat },
+                    onClick = {
+                      deletingCategory = cat
+                      editingCategory = null
+                      errorText = null
+                    },
                     enabled = !isBusy,
                     modifier = Modifier.testTag("delete_category_button_${cat.raw}"),
                   ) {
@@ -692,34 +779,6 @@ private fun ManageQuestionCategoriesDialog(
       }
     },
   )
-
-  deletingCategory?.let { cat ->
-    val affectedCount = questions.count { it.category.raw.equals(cat.raw, ignoreCase = true) }
-    val fallbackLabel =
-      categories.firstOrNull { !it.raw.equals(cat.raw, ignoreCase = true) }?.shortLabel ?: "another category"
-    val msg =
-      if (affectedCount > 0) {
-        "Delete \"${cat.label}\"? $affectedCount existing question(s) in this category will move to $fallbackLabel."
-      } else {
-        "Delete category \"${cat.label}\"?"
-      }
-    ConfirmDeleteDialog(
-      title = "Delete Category",
-      message = msg,
-      isBusy = isBusy,
-      onConfirm = {
-        onDeleteCategory(
-          cat,
-          { deletingCategory = null },
-          { err ->
-            deletingCategory = null
-            errorText = err
-          },
-        )
-      },
-      onDismiss = { deletingCategory = null },
-    )
-  }
 }
 
 @OptIn(ExperimentalMaterial3Api::class)
@@ -969,9 +1028,74 @@ private fun QuestionEditorDialog(
         Surface(
           modifier = Modifier.fillMaxWidth(),
           shape = RoundedCornerShape(12.dp),
-          color = SoftLavender.copy(alpha = 0.55f),
+          color =
+            if (pendingDeleteSelectedCategory != null) Color(0xFFFEF2F2)
+            else SoftLavender.copy(alpha = 0.55f),
         ) {
-          if (showInlineRenameCategory) {
+          val pendingDelete = pendingDeleteSelectedCategory
+          if (pendingDelete != null) {
+            val affectedCount =
+              snapshot.questions.count { it.category.raw.equals(pendingDelete.raw, ignoreCase = true) }
+            val fallbackCat =
+              categoriesInDialog.firstOrNull { !it.raw.equals(pendingDelete.raw, ignoreCase = true) }
+                ?: QuestionCategory.IMPORTANT
+            Column(
+              modifier = Modifier.fillMaxWidth().padding(10.dp),
+              verticalArrangement = Arrangement.spacedBy(6.dp),
+            ) {
+              Text(
+                text = "Delete \"${pendingDelete.label}\"?",
+                style = MaterialTheme.typography.titleSmall,
+                fontWeight = FontWeight.Bold,
+                color = DangerRed,
+              )
+              Text(
+                text =
+                  if (affectedCount > 0) {
+                    "$affectedCount question(s) using it will move to ${fallbackCat.shortLabel}."
+                  } else {
+                    "This category will be removed."
+                  },
+                style = MaterialTheme.typography.bodySmall,
+                color = DarkNavy,
+              )
+              Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.End,
+                verticalAlignment = Alignment.CenterVertically,
+              ) {
+                TextButton(
+                  onClick = { pendingDeleteSelectedCategory = null },
+                  enabled = !uiState.isBusy,
+                ) {
+                  Text("Cancel")
+                }
+                Spacer(Modifier.width(6.dp))
+                Button(
+                  onClick = {
+                    onDeleteCategory(
+                      pendingDelete,
+                      {
+                        selectedCategory = fallbackCat
+                        pendingDeleteSelectedCategory = null
+                        showInlineRenameCategory = false
+                        saveError = null
+                      },
+                      { err ->
+                        pendingDeleteSelectedCategory = null
+                        saveError = err
+                      },
+                    )
+                  },
+                  enabled = !uiState.isBusy,
+                  colors = ButtonDefaults.buttonColors(containerColor = DangerRed),
+                  modifier = Modifier.testTag("inline_confirm_delete_category_button"),
+                ) {
+                  Text("Delete", color = PureWhite)
+                }
+              }
+            }
+          } else if (showInlineRenameCategory) {
             Column(
               modifier = Modifier.fillMaxWidth().padding(8.dp),
               verticalArrangement = Arrangement.spacedBy(6.dp),
@@ -1041,6 +1165,7 @@ private fun QuestionEditorDialog(
                   renameCategoryInput = selectedCategory.label
                   showInlineRenameCategory = true
                   showInlineAddCategory = false
+                  pendingDeleteSelectedCategory = null
                 },
                 enabled = !uiState.isBusy,
                 modifier = Modifier.testTag("inline_edit_selected_category_button"),
@@ -1049,7 +1174,10 @@ private fun QuestionEditorDialog(
               }
               if (categoriesInDialog.size > 1) {
                 IconButton(
-                  onClick = { pendingDeleteSelectedCategory = selectedCategory },
+                  onClick = {
+                    pendingDeleteSelectedCategory = selectedCategory
+                    showInlineRenameCategory = false
+                  },
                   enabled = !uiState.isBusy,
                   modifier = Modifier.testTag("inline_delete_selected_category_button"),
                 ) {
@@ -1309,38 +1437,6 @@ private fun QuestionEditorDialog(
         )
       },
       onDismiss = { showManageCategoriesInDialog = false },
-    )
-  }
-
-  pendingDeleteSelectedCategory?.let { cat ->
-    val affectedCount = snapshot.questions.count { it.category.raw.equals(cat.raw, ignoreCase = true) }
-    val fallbackCat =
-      categoriesInDialog.firstOrNull { !it.raw.equals(cat.raw, ignoreCase = true) }
-        ?: QuestionCategory.IMPORTANT
-    ConfirmDeleteDialog(
-      title = "Delete Category",
-      message =
-        if (affectedCount > 0) {
-          "Delete \"${cat.label}\"? $affectedCount question(s) using it will move to ${fallbackCat.shortLabel}."
-        } else {
-          "Delete category \"${cat.label}\"?"
-        },
-      isBusy = uiState.isBusy,
-      onConfirm = {
-        onDeleteCategory(
-          cat,
-          {
-            selectedCategory = fallbackCat
-            pendingDeleteSelectedCategory = null
-            showInlineRenameCategory = false
-          },
-          { err ->
-            pendingDeleteSelectedCategory = null
-            saveError = err
-          },
-        )
-      },
-      onDismiss = { pendingDeleteSelectedCategory = null },
     )
   }
 }

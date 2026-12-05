@@ -22,8 +22,7 @@ import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.withContext
-import org.json.JSONArray
-import org.json.JSONObject
+import com.example.data.model.QuestionCategoryCodec
 
 private val Context.sessionDataStore by preferencesDataStore(name = "studyhub_session")
 private val Context.backendConfigDataStore by preferencesDataStore(name = "studyhub_backend_config")
@@ -127,46 +126,10 @@ class SessionPreferences(private val context: Context) {
   private fun decodeCategories(
     jsonRaw: String?,
     legacyCustomNames: Set<String>,
-  ): List<QuestionCategory> {
-    if (!jsonRaw.isNullOrBlank()) {
-      val parsed =
-        runCatching {
-          val arr = JSONArray(jsonRaw)
-          buildList {
-            for (i in 0 until arr.length()) {
-              val obj = arr.optJSONObject(i) ?: continue
-              val raw = obj.optString("raw").trim()
-              if (raw.isBlank()) continue
-              val label = obj.optString("label").trim().ifBlank { raw }
-              val shortLabel = obj.optString("shortLabel").trim().ifBlank { label }
-              add(QuestionCategory(raw = raw, label = label, shortLabel = shortLabel))
-            }
-          }
-        }.getOrDefault(emptyList())
-      if (parsed.isNotEmpty()) return parsed
-    }
-    val legacyCustom = legacyCustomNames.sortedBy { it.lowercase() }.map { QuestionCategory.custom(it) }
-    val ordered = LinkedHashMap<String, QuestionCategory>()
-    (QuestionCategory.defaults + legacyCustom).forEach { cat ->
-      val key = cat.raw.trim().lowercase()
-      if (key.isNotBlank() && !ordered.containsKey(key)) {
-        ordered[key] = cat
-      }
-    }
-    return ordered.values.toList()
-  }
+  ): List<QuestionCategory> = QuestionCategoryCodec.decode(jsonRaw, legacyCustomNames)
 
   private fun encodeCategories(categories: List<QuestionCategory>): String =
-    JSONArray().apply {
-      categories.forEach { cat ->
-        put(
-          JSONObject()
-            .put("raw", cat.raw)
-            .put("label", cat.label)
-            .put("shortLabel", cat.shortLabel)
-        )
-      }
-    }.toString()
+    QuestionCategoryCodec.encode(categories)
 
   fun observeCustomQuestionCategories(): Flow<List<QuestionCategory>> =
     context.backendConfigDataStore.data.map { prefs ->
@@ -202,30 +165,30 @@ class SessionPreferences(private val context: Context) {
     }
   }
 
-  suspend fun renameCustomQuestionCategory(oldRaw: String, newCategory: QuestionCategory) {
+  suspend fun renameCustomQuestionCategory(
+    oldRaw: String,
+    newCategory: QuestionCategory,
+    seedCategories: List<QuestionCategory> = emptyList(),
+  ) {
     val cleanOld = oldRaw.trim()
     if (cleanOld.isBlank() || newCategory.raw.isBlank()) return
     context.backendConfigDataStore.edit { prefs ->
-      val current =
+      val decoded =
         decodeCategories(
           jsonRaw = prefs[BackendKeys.QUESTION_CATEGORIES_CONFIG],
           legacyCustomNames = prefs[BackendKeys.CUSTOM_QUESTION_CATEGORIES].orEmpty(),
         )
-      val updated = mutableListOf<QuestionCategory>()
-      var inserted = false
-      current.forEach { cat ->
-        if (cat.raw.equals(cleanOld, ignoreCase = true)) {
-          if (!inserted && updated.none { it.raw.equals(newCategory.raw, ignoreCase = true) }) {
-            updated.add(newCategory)
-            inserted = true
+      val current =
+        if (seedCategories.isEmpty()) decoded
+        else {
+          val map = LinkedHashMap<String, QuestionCategory>()
+          (decoded + seedCategories).forEach { cat ->
+            val key = cat.raw.trim().lowercase()
+            if (key.isNotBlank() && !map.containsKey(key)) map[key] = cat
           }
-        } else if (!cat.raw.equals(newCategory.raw, ignoreCase = true)) {
-          updated.add(cat)
+          map.values.toList()
         }
-      }
-      if (!inserted) {
-        updated.add(newCategory)
-      }
+      val updated = QuestionCategoryCodec.renameCategory(current, cleanOld, newCategory)
       prefs[BackendKeys.QUESTION_CATEGORIES_CONFIG] = encodeCategories(updated)
       val legacy = prefs[BackendKeys.CUSTOM_QUESTION_CATEGORIES].orEmpty()
       if (legacy.any { it.equals(cleanOld, ignoreCase = true) }) {
@@ -235,16 +198,29 @@ class SessionPreferences(private val context: Context) {
     }
   }
 
-  suspend fun deleteCustomQuestionCategory(raw: String) {
+  suspend fun deleteCustomQuestionCategory(
+    raw: String,
+    seedCategories: List<QuestionCategory> = emptyList(),
+  ) {
     val clean = raw.trim()
     if (clean.isBlank()) return
     context.backendConfigDataStore.edit { prefs ->
-      val current =
+      val decoded =
         decodeCategories(
           jsonRaw = prefs[BackendKeys.QUESTION_CATEGORIES_CONFIG],
           legacyCustomNames = prefs[BackendKeys.CUSTOM_QUESTION_CATEGORIES].orEmpty(),
         )
-      val remaining = current.filterNot { it.raw.equals(clean, ignoreCase = true) }
+      val current =
+        if (seedCategories.isEmpty()) decoded
+        else {
+          val map = LinkedHashMap<String, QuestionCategory>()
+          (decoded + seedCategories).forEach { cat ->
+            val key = cat.raw.trim().lowercase()
+            if (key.isNotBlank() && !map.containsKey(key)) map[key] = cat
+          }
+          map.values.toList()
+        }
+      val remaining = QuestionCategoryCodec.removeCategory(current, clean)
       if (remaining.isNotEmpty()) {
         prefs[BackendKeys.QUESTION_CATEGORIES_CONFIG] = encodeCategories(remaining)
       }

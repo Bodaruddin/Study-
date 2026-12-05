@@ -7,6 +7,7 @@ import com.example.data.model.BookmarkItemType
 import com.example.data.model.Chapter
 import com.example.data.model.DownloadedNote
 import com.example.data.model.QuestionCategory
+import com.example.data.model.QuestionCategoryCodec
 import com.example.data.model.StudyClass
 import com.example.data.model.StudyHubSnapshot
 import com.example.data.model.StudyNote
@@ -270,5 +271,27 @@ class ExampleUnitTest {
 
     val studentList = QuestionCategory.forStudent(questions, configured)
     assertEquals(listOf("half yearly"), studentList.map { it.raw.lowercase() })
+  }
+
+  @Test
+  fun questionCategoryCodec_encodesDecodesRenamesAndDeletesDefaultsAndCustom() {
+    val initial = QuestionCategoryCodec.decode(null, setOf("Half Yearly"))
+    assertEquals(listOf("important", "previous", "pdf", "half yearly"), initial.map { it.raw.lowercase() })
+
+    val afterDeleteImportant = QuestionCategoryCodec.removeCategory(initial, "important")
+    assertEquals(listOf("previous", "pdf", "half yearly"), afterDeleteImportant.map { it.raw.lowercase() })
+
+    val afterDeletePdfByLabel = QuestionCategoryCodec.removeCategory(afterDeleteImportant, "PDF Questions")
+    assertEquals(listOf("previous", "half yearly"), afterDeletePdfByLabel.map { it.raw.lowercase() })
+
+    val renamed =
+      QuestionCategoryCodec.renameCategory(
+        afterDeletePdfByLabel,
+        "previous",
+        QuestionCategory(raw = "Past \"Exam\" Papers", label = "Past \"Exam\" Papers", shortLabel = "Past \"Exam\" Papers"),
+      )
+    val encoded = QuestionCategoryCodec.encode(renamed)
+    val decoded = QuestionCategoryCodec.decode(encoded)
+    assertEquals(listOf("Past \"Exam\" Papers", "Half Yearly"), decoded.map { it.label })
   }
 }
