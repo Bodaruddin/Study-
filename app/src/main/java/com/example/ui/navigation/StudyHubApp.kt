@@ -328,6 +328,12 @@ private fun AdminPanelHost(
         onBack = { subRoute = AdminSubRoute.None },
         onReadPickedPdf = { uri -> viewModel.readPickedPdf(uri) },
         onAddCategory = { name, onAdded -> viewModel.addCustomQuestionCategory(name, onAdded) },
+        onRenameCategory = { oldCat, newName, onRenamed, onErr ->
+          viewModel.renameCustomQuestionCategory(oldCat, newName, onRenamed, onErr)
+        },
+        onDeleteCategory = { cat, onDeleted, onErr ->
+          viewModel.deleteCustomQuestionCategory(cat, onDeleted, onErr)
+        },
         onSaveQuestion = { existing, clsId, subId, chId, cat, qText, aText, opts, correctIdx, pickedPdf, pub, done, onErr ->
           viewModel.saveQuestion(
             existingQuestion = existing,

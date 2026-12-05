@@ -104,6 +104,17 @@ fun AdminQuestionsScreen(
   onAddCategory: (String, (QuestionCategory) -> Unit) -> Unit = { name, cb ->
     cb(QuestionCategory.custom(name))
   },
+  onRenameCategory: (
+    oldCategory: QuestionCategory,
+    newName: String,
+    onRenamed: (QuestionCategory) -> Unit,
+    onError: (String) -> Unit,
+  ) -> Unit = { _, _, _, _ -> },
+  onDeleteCategory: (
+    category: QuestionCategory,
+    onDeleted: () -> Unit,
+    onError: (String) -> Unit,
+  ) -> Unit = { _, _, _ -> },
   onSaveQuestion: (
     existingQuestion: StudyQuestion?,
     classId: String,
@@ -138,6 +149,7 @@ fun AdminQuestionsScreen(
   var editingQuestion by remember(initialEditQuestion) { mutableStateOf(initialEditQuestion) }
   var deletingQuestion by remember { mutableStateOf<StudyQuestion?>(null) }
   var showTopAddCategoryDialog by remember { mutableStateOf(false) }
+  var showManageCategoriesDialog by remember { mutableStateOf(false) }
 
   val filteredQuestions =
     remember(snapshot.questions, selectedFilter) {
@@ -220,6 +232,15 @@ fun AdminQuestionsScreen(
               leadingIcon = { Icon(Icons.Rounded.Add, contentDescription = null, modifier = Modifier.size(16.dp)) },
               label = { Text("Add Category") },
               modifier = Modifier.testTag("top_add_question_category_button"),
+            )
+          }
+          item {
+            FilterChip(
+              selected = false,
+              onClick = { showManageCategoriesDialog = true },
+              leadingIcon = { Icon(Icons.Rounded.Edit, contentDescription = null, modifier = Modifier.size(16.dp)) },
+              label = { Text("Edit / Delete") },
+              modifier = Modifier.testTag("manage_question_categories_button"),
             )
           }
         }
@@ -354,6 +375,46 @@ fun AdminQuestionsScreen(
     )
   }
 
+  if (showManageCategoriesDialog) {
+    ManageQuestionCategoriesDialog(
+      categories = allCategories,
+      questions = snapshot.questions,
+      isBusy = uiState.isBusy,
+      onAddCategory = { name, onAdded ->
+        onAddCategory(name) { created ->
+          selectedFilter = created
+          onAdded(created)
+        }
+      },
+      onRenameCategory = { oldCat, newName, onDone, onErr ->
+        onRenameCategory(
+          oldCat,
+          newName,
+          { renamed ->
+            if (selectedFilter?.raw?.equals(oldCat.raw, ignoreCase = true) == true) {
+              selectedFilter = renamed
+            }
+            onDone(renamed)
+          },
+          onErr,
+        )
+      },
+      onDeleteCategory = { cat, onDone, onErr ->
+        onDeleteCategory(
+          cat,
+          {
+            if (selectedFilter?.raw?.equals(cat.raw, ignoreCase = true) == true) {
+              selectedFilter = null
+            }
+            onDone()
+          },
+          onErr,
+        )
+      },
+      onDismiss = { showManageCategoriesDialog = false },
+    )
+  }
+
   if (showEditor) {
     QuestionEditorDialog(
       uiState = uiState,
@@ -361,6 +422,8 @@ fun AdminQuestionsScreen(
       existingQuestion = editingQuestion,
       onReadPickedPdf = onReadPickedPdf,
       onAddCategory = onAddCategory,
+      onRenameCategory = onRenameCategory,
+      onDeleteCategory = onDeleteCategory,
       onDismiss = { showEditor = false },
       onSave = { classId, subjectId, chapterId, category, qText, aText, opts, correctIdx, pickedPdf, published, onSaveError ->
         onSaveQuestion(
@@ -451,6 +514,213 @@ private fun AddQuestionCategoryDialog(
   )
 }
 
+@Composable
+private fun ManageQuestionCategoriesDialog(
+  categories: List<QuestionCategory>,
+  questions: List<StudyQuestion>,
+  isBusy: Boolean,
+  onAddCategory: (String, (QuestionCategory) -> Unit) -> Unit,
+  onRenameCategory: (
+    oldCategory: QuestionCategory,
+    newName: String,
+    onRenamed: (QuestionCategory) -> Unit,
+    onError: (String) -> Unit,
+  ) -> Unit,
+  onDeleteCategory: (
+    category: QuestionCategory,
+    onDeleted: () -> Unit,
+    onError: (String) -> Unit,
+  ) -> Unit,
+  onDismiss: () -> Unit,
+) {
+  var newCategoryName by remember { mutableStateOf("") }
+  var editingCategory by remember { mutableStateOf<QuestionCategory?>(null) }
+  var editCategoryInput by remember { mutableStateOf("") }
+  var deletingCategory by remember { mutableStateOf<QuestionCategory?>(null) }
+  var errorText by remember { mutableStateOf<String?>(null) }
+
+  AlertDialog(
+    onDismissRequest = { if (!isBusy) onDismiss() },
+    title = { Text("Manage Categories", fontWeight = FontWeight.Bold, color = DarkNavy) },
+    text = {
+      Column(
+        modifier = Modifier.fillMaxWidth().verticalScroll(rememberScrollState()),
+        verticalArrangement = Arrangement.spacedBy(10.dp),
+      ) {
+        Row(
+          modifier = Modifier.fillMaxWidth(),
+          verticalAlignment = Alignment.CenterVertically,
+          horizontalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
+          OutlinedTextField(
+            value = newCategoryName,
+            onValueChange = {
+              newCategoryName = it
+              errorText = null
+            },
+            label = { Text("New Category") },
+            singleLine = true,
+            shape = RoundedCornerShape(12.dp),
+            modifier = Modifier.weight(1f).testTag("manage_new_category_input"),
+            colors = studyFieldColors(),
+          )
+          TextButton(
+            onClick = {
+              val clean = newCategoryName.trim()
+              if (clean.isBlank()) {
+                errorText = "Enter a category name."
+              } else {
+                onAddCategory(clean) {
+                  newCategoryName = ""
+                  errorText = null
+                }
+              }
+            },
+            enabled = !isBusy,
+            modifier = Modifier.testTag("manage_add_category_button"),
+          ) {
+            Text("Add", fontWeight = FontWeight.Bold, color = RoyalPurple)
+          }
+        }
+
+        if (!errorText.isNullOrBlank()) {
+          Text(errorText!!, style = MaterialTheme.typography.bodySmall, color = DangerRed)
+        }
+
+        categories.forEach { cat ->
+          val count = questions.count { it.category.raw.equals(cat.raw, ignoreCase = true) }
+          val isEditingThis = editingCategory?.raw?.equals(cat.raw, ignoreCase = true) == true
+          Surface(
+            modifier = Modifier.fillMaxWidth().border(1.dp, Color(0xFFCBD5E1), RoundedCornerShape(14.dp)),
+            shape = RoundedCornerShape(14.dp),
+            color = PureWhite,
+          ) {
+            if (isEditingThis) {
+              Column(
+                modifier = Modifier.padding(10.dp),
+                verticalArrangement = Arrangement.spacedBy(8.dp),
+              ) {
+                OutlinedTextField(
+                  value = editCategoryInput,
+                  onValueChange = {
+                    editCategoryInput = it
+                    errorText = null
+                  },
+                  label = { Text("Rename Category") },
+                  singleLine = true,
+                  shape = RoundedCornerShape(12.dp),
+                  modifier = Modifier.fillMaxWidth().testTag("rename_category_input_${cat.raw}"),
+                  colors = studyFieldColors(),
+                )
+                Row(
+                  modifier = Modifier.fillMaxWidth(),
+                  horizontalArrangement = Arrangement.End,
+                  verticalAlignment = Alignment.CenterVertically,
+                ) {
+                  TextButton(
+                    onClick = {
+                      editingCategory = null
+                      editCategoryInput = ""
+                    },
+                    enabled = !isBusy,
+                  ) {
+                    Text("Cancel")
+                  }
+                  TextButton(
+                    onClick = {
+                      onRenameCategory(
+                        cat,
+                        editCategoryInput,
+                        {
+                          editingCategory = null
+                          editCategoryInput = ""
+                          errorText = null
+                        },
+                        { err -> errorText = err },
+                      )
+                    },
+                    enabled = !isBusy,
+                    modifier = Modifier.testTag("save_rename_category_button_${cat.raw}"),
+                  ) {
+                    Text("Save", fontWeight = FontWeight.Bold, color = RoyalPurple)
+                  }
+                }
+              }
+            } else {
+              Row(
+                modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
+                verticalAlignment = Alignment.CenterVertically,
+              ) {
+                Column(modifier = Modifier.weight(1f)) {
+                  Text(cat.label, style = MaterialTheme.typography.titleSmall, color = DarkNavy)
+                  Text(
+                    text = if (cat.isBuiltIn) "Default • $count questions" else "Custom • $count questions",
+                    style = MaterialTheme.typography.labelSmall,
+                    color = MutedSlate,
+                  )
+                }
+                if (cat.isBuiltIn) {
+                  BadgePill(text = "Default", bg = SoftLavender, fg = RoyalPurple)
+                } else {
+                  IconButton(
+                    onClick = {
+                      editingCategory = cat
+                      editCategoryInput = cat.label
+                      errorText = null
+                    },
+                    enabled = !isBusy,
+                    modifier = Modifier.testTag("edit_category_button_${cat.raw}"),
+                  ) {
+                    Icon(Icons.Rounded.Edit, contentDescription = "Edit category ${cat.label}", tint = ElectricBlue)
+                  }
+                  IconButton(
+                    onClick = { deletingCategory = cat },
+                    enabled = !isBusy,
+                    modifier = Modifier.testTag("delete_category_button_${cat.raw}"),
+                  ) {
+                    Icon(Icons.Rounded.Delete, contentDescription = "Delete category ${cat.label}", tint = DangerRed)
+                  }
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    confirmButton = {
+      TextButton(onClick = onDismiss, enabled = !isBusy) {
+        Text("Done", fontWeight = FontWeight.Bold, color = RoyalPurple)
+      }
+    },
+  )
+
+  deletingCategory?.let { cat ->
+    val affectedCount = questions.count { it.category.raw.equals(cat.raw, ignoreCase = true) }
+    val msg =
+      if (affectedCount > 0) {
+        "Delete \"${cat.label}\"? $affectedCount existing question(s) in this category will move to Important / PDF."
+      } else {
+        "Delete category \"${cat.label}\"?"
+      }
+    ConfirmDeleteDialog(
+      title = "Delete Category",
+      message = msg,
+      isBusy = isBusy,
+      onConfirm = {
+        onDeleteCategory(
+          cat,
+          { deletingCategory = null },
+          { err ->
+            deletingCategory = null
+            errorText = err
+          },
+        )
+      },
+      onDismiss = { deletingCategory = null },
+    )
+  }
+}
+
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 private fun QuestionEditorDialog(
@@ -459,6 +729,17 @@ private fun QuestionEditorDialog(
   existingQuestion: StudyQuestion?,
   onReadPickedPdf: suspend (Uri) -> Result<PickedPdfFile>,
   onAddCategory: (String, (QuestionCategory) -> Unit) -> Unit,
+  onRenameCategory: (
+    oldCategory: QuestionCategory,
+    newName: String,
+    onRenamed: (QuestionCategory) -> Unit,
+    onError: (String) -> Unit,
+  ) -> Unit,
+  onDeleteCategory: (
+    category: QuestionCategory,
+    onDeleted: () -> Unit,
+    onError: (String) -> Unit,
+  ) -> Unit,
   onDismiss: () -> Unit,
   onSave: (
     classId: String,
@@ -480,6 +761,10 @@ private fun QuestionEditorDialog(
   var selectedCategory by remember { mutableStateOf(existingQuestion?.category ?: QuestionCategory.IMPORTANT) }
   var showInlineAddCategory by remember { mutableStateOf(false) }
   var newCategoryInput by remember { mutableStateOf("") }
+  var showInlineRenameCategory by remember { mutableStateOf(false) }
+  var renameCategoryInput by remember { mutableStateOf("") }
+  var showManageCategoriesInDialog by remember { mutableStateOf(false) }
+  var pendingDeleteSelectedCategory by remember { mutableStateOf<QuestionCategory?>(null) }
 
   var selectedClassId by remember { mutableStateOf(existingQuestion?.classId ?: snapshot.classes.firstOrNull()?.id.orEmpty()) }
   val classSubjects = remember(selectedClassId, snapshot.subjects) {
@@ -552,24 +837,62 @@ private fun QuestionEditorDialog(
         modifier = Modifier.fillMaxWidth().verticalScroll(rememberScrollState()),
         verticalArrangement = Arrangement.spacedBy(10.dp),
       ) {
-        Row(
-          modifier = Modifier.fillMaxWidth(),
-          horizontalArrangement = Arrangement.SpaceBetween,
-          verticalAlignment = Alignment.CenterVertically,
-        ) {
+        Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
           Text("Question Category", style = MaterialTheme.typography.labelLarge, color = DarkNavy)
-          TextButton(
-            onClick = { showInlineAddCategory = !showInlineAddCategory },
-            enabled = !uiState.isBusy,
-            modifier = Modifier.testTag("add_question_category_button"),
+          Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+            verticalAlignment = Alignment.CenterVertically,
           ) {
-            Icon(Icons.Rounded.Add, contentDescription = null, modifier = Modifier.size(16.dp), tint = RoyalPurple)
-            Spacer(Modifier.width(4.dp))
-            Text(
-              text = if (showInlineAddCategory) "Close" else "Add Category",
-              color = RoyalPurple,
-              fontWeight = FontWeight.SemiBold,
-            )
+            Surface(
+              modifier =
+                Modifier.clip(RoundedCornerShape(10.dp))
+                  .clickable(enabled = !uiState.isBusy) {
+                    showInlineAddCategory = !showInlineAddCategory
+                    showInlineRenameCategory = false
+                  }
+                  .testTag("add_question_category_button"),
+              shape = RoundedCornerShape(10.dp),
+              color = SoftLavender,
+            ) {
+              Row(
+                modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
+                verticalAlignment = Alignment.CenterVertically,
+              ) {
+                Icon(Icons.Rounded.Add, contentDescription = null, modifier = Modifier.size(16.dp), tint = RoyalPurple)
+                Spacer(Modifier.width(4.dp))
+                Text(
+                  text = if (showInlineAddCategory) "Close" else "Add Category",
+                  style = MaterialTheme.typography.labelMedium,
+                  color = RoyalPurple,
+                  fontWeight = FontWeight.SemiBold,
+                )
+              }
+            }
+            Surface(
+              modifier =
+                Modifier.clip(RoundedCornerShape(10.dp))
+                  .clickable(enabled = !uiState.isBusy) {
+                    showManageCategoriesInDialog = true
+                  }
+                  .testTag("editor_manage_categories_button"),
+              shape = RoundedCornerShape(10.dp),
+              color = Color(0xFFDBEAFE),
+            ) {
+              Row(
+                modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
+                verticalAlignment = Alignment.CenterVertically,
+              ) {
+                Icon(Icons.Rounded.Edit, contentDescription = null, modifier = Modifier.size(15.dp), tint = ElectricBlue)
+                Spacer(Modifier.width(4.dp))
+                Text(
+                  text = "Edit / Delete",
+                  style = MaterialTheme.typography.labelMedium,
+                  color = ElectricBlue,
+                  fontWeight = FontWeight.SemiBold,
+                )
+              }
+            }
           }
         }
 
@@ -585,6 +908,7 @@ private fun QuestionEditorDialog(
                 newCategoryInput = it
                 saveError = null
               },
+              label = { Text("New Category") },
               placeholder = { Text("e.g. Model Paper") },
               singleLine = true,
               shape = RoundedCornerShape(12.dp),
@@ -622,6 +946,7 @@ private fun QuestionEditorDialog(
               onClick = {
                 if (!uiState.isBusy) {
                   selectedCategory = cat
+                  showInlineRenameCategory = false
                   saveError = null
                 }
               },
@@ -633,6 +958,86 @@ private fun QuestionEditorDialog(
                 ),
               modifier = Modifier.testTag("question_category_${cat.raw}"),
             )
+          }
+        }
+
+        if (!selectedCategory.isBuiltIn) {
+          Surface(
+            modifier = Modifier.fillMaxWidth(),
+            shape = RoundedCornerShape(12.dp),
+            color = SoftLavender.copy(alpha = 0.55f),
+          ) {
+            if (showInlineRenameCategory) {
+              Row(
+                modifier = Modifier.fillMaxWidth().padding(8.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(6.dp),
+              ) {
+                OutlinedTextField(
+                  value = renameCategoryInput,
+                  onValueChange = {
+                    renameCategoryInput = it
+                    saveError = null
+                  },
+                  label = { Text("Rename Category") },
+                  singleLine = true,
+                  shape = RoundedCornerShape(12.dp),
+                  modifier = Modifier.weight(1f).testTag("inline_rename_category_input"),
+                  colors = studyFieldColors(),
+                )
+                TextButton(
+                  onClick = {
+                    onRenameCategory(
+                      selectedCategory,
+                      renameCategoryInput,
+                      { updated ->
+                        selectedCategory = updated
+                        showInlineRenameCategory = false
+                        renameCategoryInput = ""
+                        saveError = null
+                      },
+                      { err -> saveError = err },
+                    )
+                  },
+                  enabled = !uiState.isBusy,
+                  modifier = Modifier.testTag("inline_save_rename_category_button"),
+                ) {
+                  Text("Save", fontWeight = FontWeight.Bold, color = RoyalPurple)
+                }
+              }
+            } else {
+              Row(
+                modifier = Modifier.fillMaxWidth().padding(horizontal = 10.dp, vertical = 2.dp),
+                verticalAlignment = Alignment.CenterVertically,
+              ) {
+                Text(
+                  text = "Selected: ${selectedCategory.label}",
+                  style = MaterialTheme.typography.labelMedium,
+                  color = DarkNavy,
+                  maxLines = 1,
+                  overflow = TextOverflow.Ellipsis,
+                  modifier = Modifier.weight(1f),
+                )
+                IconButton(
+                  onClick = {
+                    renameCategoryInput = selectedCategory.label
+                    showInlineRenameCategory = true
+                    showInlineAddCategory = false
+                  },
+                  enabled = !uiState.isBusy,
+                  modifier = Modifier.testTag("inline_edit_selected_category_button"),
+                ) {
+                  Icon(Icons.Rounded.Edit, contentDescription = "Edit category", tint = ElectricBlue, modifier = Modifier.size(18.dp))
+                }
+                IconButton(
+                  onClick = { pendingDeleteSelectedCategory = selectedCategory },
+                  enabled = !uiState.isBusy,
+                  modifier = Modifier.testTag("inline_delete_selected_category_button"),
+                ) {
+                  Icon(Icons.Rounded.Delete, contentDescription = "Delete category", tint = DangerRed, modifier = Modifier.size(18.dp))
+                }
+              }
+            }
           }
         }
 
@@ -845,6 +1250,75 @@ private fun QuestionEditorDialog(
       TextButton(onClick = onDismiss, enabled = !uiState.isBusy) { Text("Cancel") }
     },
   )
+
+  if (showManageCategoriesInDialog) {
+    ManageQuestionCategoriesDialog(
+      categories = categoriesInDialog,
+      questions = snapshot.questions,
+      isBusy = uiState.isBusy,
+      onAddCategory = { name, onAdded ->
+        onAddCategory(name) { created ->
+          selectedCategory = created
+          onAdded(created)
+        }
+      },
+      onRenameCategory = { oldCat, newName, onDone, onErr ->
+        onRenameCategory(
+          oldCat,
+          newName,
+          { renamed ->
+            if (selectedCategory.raw.equals(oldCat.raw, ignoreCase = true)) {
+              selectedCategory = renamed
+            }
+            onDone(renamed)
+          },
+          onErr,
+        )
+      },
+      onDeleteCategory = { cat, onDone, onErr ->
+        onDeleteCategory(
+          cat,
+          {
+            if (selectedCategory.raw.equals(cat.raw, ignoreCase = true)) {
+              selectedCategory = QuestionCategory.IMPORTANT
+            }
+            onDone()
+          },
+          onErr,
+        )
+      },
+      onDismiss = { showManageCategoriesInDialog = false },
+    )
+  }
+
+  pendingDeleteSelectedCategory?.let { cat ->
+    val affectedCount = snapshot.questions.count { it.category.raw.equals(cat.raw, ignoreCase = true) }
+    ConfirmDeleteDialog(
+      title = "Delete Category",
+      message =
+        if (affectedCount > 0) {
+          "Delete \"${cat.label}\"? $affectedCount question(s) using it will move to Important / PDF."
+        } else {
+          "Delete category \"${cat.label}\"?"
+        },
+      isBusy = uiState.isBusy,
+      onConfirm = {
+        onDeleteCategory(
+          cat,
+          {
+            selectedCategory = QuestionCategory.IMPORTANT
+            pendingDeleteSelectedCategory = null
+            showInlineRenameCategory = false
+          },
+          { err ->
+            pendingDeleteSelectedCategory = null
+            saveError = err
+          },
+        )
+      },
+      onDismiss = { pendingDeleteSelectedCategory = null },
+    )
+  }
 }
 
 @OptIn(ExperimentalMaterial3Api::class)

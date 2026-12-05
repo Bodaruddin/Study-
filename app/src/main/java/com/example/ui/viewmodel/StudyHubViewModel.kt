@@ -388,6 +388,66 @@ class StudyHubViewModel(private val repository: StudyHubRepository) : ViewModel(
     }
   }
 
+  fun renameCustomQuestionCategory(
+    oldCategory: QuestionCategory,
+    newName: String,
+    onRenamed: (QuestionCategory) -> Unit = {},
+    onError: (String) -> Unit = {},
+  ) {
+    val clean = newName.trim()
+    if (clean.isBlank()) {
+      onError("Enter a category name.")
+      return
+    }
+    if (_uiState.value.isBusy) return
+    viewModelScope.launch {
+      _uiState.update { it.copy(isBusy = true) }
+      try {
+        val res = repository.renameCustomQuestionCategory(oldCategory, clean)
+        res.fold(
+          onSuccess = { updated ->
+            _uiState.update { it.copy(isBusy = false, toastMessage = "Category renamed to ${updated.shortLabel}") }
+            onRenamed(updated)
+          },
+          onFailure = { err ->
+            val msg = err.localizedMessage ?: "Failed to rename category"
+            _uiState.update { it.copy(isBusy = false, toastMessage = msg) }
+            onError(msg)
+          },
+        )
+      } finally {
+        _uiState.update { it.copy(isBusy = false) }
+      }
+    }
+  }
+
+  fun deleteCustomQuestionCategory(
+    category: QuestionCategory,
+    onDeleted: () -> Unit = {},
+    onError: (String) -> Unit = {},
+  ) {
+    if (_uiState.value.isBusy) return
+    viewModelScope.launch {
+      _uiState.update { it.copy(isBusy = true) }
+      try {
+        val res = repository.deleteCustomQuestionCategory(category)
+        res.fold(
+          onSuccess = {
+            _uiState.update { it.copy(isBusy = false, toastMessage = "Category deleted") }
+            onDeleted()
+          },
+          onFailure = { err ->
+            val msg = err.localizedMessage ?: "Failed to delete category"
+            _uiState.update { it.copy(isBusy = false, toastMessage = msg) }
+            onError(msg)
+          },
+        )
+      } finally {
+        _uiState.update { it.copy(isBusy = false) }
+      }
+    }
+  }
+
   fun saveQuestion(
     existingQuestion: StudyQuestion?,
     classId: String,

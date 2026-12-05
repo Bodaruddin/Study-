@@ -270,7 +270,10 @@ fun AuthScreen(
 fun studyFieldColors() =
   OutlinedTextFieldDefaults.colors(
     focusedBorderColor = RoyalPurple,
-    unfocusedBorderColor = CardBorderLight,
+    unfocusedBorderColor = Color(0xFF94A3B8),
+    focusedContainerColor = PureWhite,
+    unfocusedContainerColor = PureWhite.copy(alpha = 0.90f),
     focusedLabelColor = RoyalPurple,
+    unfocusedLabelColor = SlateText,
     cursorColor = RoyalPurple,
   )

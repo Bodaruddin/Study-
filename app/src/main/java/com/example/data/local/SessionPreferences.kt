@@ -135,6 +135,30 @@ class SessionPreferences(private val context: Context) {
       }
     }
   }
+
+  suspend fun renameCustomQuestionCategory(oldName: String, newName: String) {
+    val cleanOld = oldName.trim()
+    val cleanNew = newName.trim()
+    if (cleanOld.isBlank() || cleanNew.isBlank()) return
+    context.backendConfigDataStore.edit { prefs ->
+      val current = prefs[BackendKeys.CUSTOM_QUESTION_CATEGORIES].orEmpty()
+      val filtered = current.filterNot { it.equals(cleanOld, ignoreCase = true) }.toMutableSet()
+      if (filtered.none { it.equals(cleanNew, ignoreCase = true) }) {
+        filtered.add(cleanNew)
+      }
+      prefs[BackendKeys.CUSTOM_QUESTION_CATEGORIES] = filtered
+    }
+  }
+
+  suspend fun deleteCustomQuestionCategory(name: String) {
+    val clean = name.trim()
+    if (clean.isBlank()) return
+    context.backendConfigDataStore.edit { prefs ->
+      val current = prefs[BackendKeys.CUSTOM_QUESTION_CATEGORIES].orEmpty()
+      prefs[BackendKeys.CUSTOM_QUESTION_CATEGORIES] =
+        current.filterNot { it.equals(clean, ignoreCase = true) }.toSet()
+    }
+  }
 }
 
 object PasswordHasher {
